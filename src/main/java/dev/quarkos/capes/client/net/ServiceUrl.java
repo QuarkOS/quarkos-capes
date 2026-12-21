@@ -24,6 +24,17 @@ public final class ServiceUrl {
         return "http".equalsIgnoreCase(uri.getScheme()) && !(host.equalsIgnoreCase("localhost")
                 || host.equals("[::1]") || host.equals("127.0.0.1"));
     }
+    public static String host(String value) {
+        if (value == null || value.isBlank()) return "";
+        try {
+            URI uri = URI.create(value.trim());
+            if (uri.getHost() == null) return "";
+            return uri.getPort() >= 0 ? uri.getHost() + ":" + uri.getPort() : uri.getHost();
+        } catch (IllegalArgumentException invalid) {
+            return "";
+        }
+    }
+
     public static boolean valid(String value) {
         if (value == null || value.isBlank()) return false;
         try {

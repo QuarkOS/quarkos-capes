@@ -62,10 +62,13 @@ public final class CapeHttp {
     private static final java.util.Set<String> WARNED_INSECURE = java.util.concurrent.ConcurrentHashMap.newKeySet();
     private static int tick;
     /** Session token for our service only. Never logged and never sent to Mojang. */
-    private static String bearer;
-    private static String bearerBase;
-    private static UUID bearerPlayer;
-    private static long bearerUntil;
+    record CachedSession(String token, String base, UUID player, long until) {
+        boolean validFor(String currentBase, UUID currentPlayer, long now) {
+            return token != null && currentBase != null && currentBase.equals(base)
+                    && currentPlayer != null && currentPlayer.equals(player) && now < until;
+        }
+    }
+    private static volatile CachedSession cachedSession;
     /** Why the last login stopped. No token and no response body. */
     public static String authNote = "";
 
@@ -92,15 +95,33 @@ public final class CapeHttp {
         catch (java.util.concurrent.RejectedExecutionException busy) { return false; }
     }
 
+    static String validBearer(CachedSession session, String base, UUID player, long now) {
+        return session != null && session.validFor(base, player, now) ? session.token() : null;
+    }
+
+    /** Returns an unexpired in-memory service bearer for the current player and base URL without starting login. */
+    public static String cachedSiteBearer() {
+        Minecraft client = Minecraft.getInstance();
+        if (client == null || client.player == null) return null;
+        return validBearer(cachedSession, ClientSettings.get().baseUrl, client.player.getUUID(), System.currentTimeMillis());
+    }
+
+    /** True when a valid in-memory service bearer is already cached for the current player and base URL. */
+    public static boolean hasCachedBearer() {
+        return cachedSiteBearer() != null;
+    }
+
     /** Called on the bounded service pool, never on the render thread. */
     public static String siteBearer() throws Exception {
         Minecraft client = Minecraft.getInstance();
         if (client.player == null) throw new CatalogClient.Failure(401, "signin");
-        if (bearer != null && ClientSettings.get().baseUrl.equals(bearerBase)
-                && client.player.getUUID().equals(bearerPlayer) && System.currentTimeMillis() < bearerUntil) return bearer;
+        String cached = cachedSiteBearer();
+        if (cached != null) return cached;
         if (!login(client.getUser().getName(), client.player.getUUID(), client.getUser().getAccessToken()))
             throw new CatalogClient.Failure(401, "signin");
-        return bearer;
+        CachedSession current = cachedSession;
+        if (current == null || current.token() == null) throw new CatalogClient.Failure(401, "signin");
+        return current.token();
     }
 
     private static final ServiceBackoff HEALTH = new ServiceBackoff();
@@ -140,7 +161,9 @@ public final class CapeHttp {
     public static CatalogClient.Reply siteExchange(String method, String url, String token, String etag, byte[] body) throws Exception {
         String base = serviceBase(ClientSettings.get().baseUrl);
         if (!url.startsWith(base + "/v1/")) throw new CatalogClient.Failure(0, "offline");
-        if (token != null && (!ClientSettings.get().baseUrl.equals(bearerBase) || !ServiceUrl.sameOrigin(url, bearerBase)))
+        CachedSession current = cachedSession;
+        if (token != null && (current == null || !ClientSettings.get().baseUrl.equals(current.base())
+                || !ServiceUrl.sameOrigin(url, current.base())))
             throw new CatalogClient.Failure(401, "signin");
         Request.Builder request = new Request.Builder().url(url).header("User-Agent", CapeCalls.USER_AGENT)
                 .header("Accept", "application/json");
@@ -149,7 +172,7 @@ public final class CapeHttp {
         request.method(method, method.equals("GET") || method.equals("DELETE") ? null
                 : RequestBody.create(JSON, body == null ? new byte[0] : body));
         Reply reply = serviceExchange(base, request.build(), token != null || !method.equals("GET"), false);
-        if (reply.status == 401 && token != null && token.equals(bearer)) bearer = null;
+        if (reply.status == 401 && token != null && current != null && token.equals(current.token())) cachedSession = null;
         return new CatalogClient.Reply(reply.status, reply.bytes, reply.etag, reply.retryAfter);
     }
 
@@ -538,8 +561,7 @@ public final class CapeHttp {
         }
         if (Boolean.getBoolean("quarkos_capes.harness") && dev.quarkos.capes.client.harness.HarnessAuth.active()) {
             var session = dev.quarkos.capes.client.harness.HarnessAuth.complete(base, name);
-            bearer = session.token();
-            rememberBearer(uuid, base);
+            rememberBearer(session.token(), uuid, base);
             return true;
         }
         if (!mojangSession(token)) {
@@ -570,18 +592,17 @@ public final class CapeHttp {
             return false;
         }
         Map<String, Object> session = JsonValues.object(JsonValues.parse(done.text()));
-        bearer = session.get("token") instanceof String value ? value : null;
-        if (bearer == null) {
+        String sessionToken = session.get("token") instanceof String value ? value : null;
+        if (sessionToken == null) {
             authNote = message("no_session");
+            return false;
         }
-        if (bearer != null) rememberBearer(uuid, base);
-        return bearer != null;
+        rememberBearer(sessionToken, uuid, base);
+        return true;
     }
 
-    private static void rememberBearer(UUID uuid, String base) {
-        bearerBase = base;
-        bearerPlayer = uuid;
-        bearerUntil = System.currentTimeMillis() + 11 * 60 * 60 * 1000L;
+    private static void rememberBearer(String token, UUID uuid, String base) {
+        cachedSession = new CachedSession(token, base, uuid, System.currentTimeMillis() + 11 * 60 * 60 * 1000L);
     }
 
     private static void logout() {
@@ -590,7 +611,7 @@ public final class CapeHttp {
         } catch (Exception ignored) {
             // The session expires on its own.
         }
-        bearer = null;
+        cachedSession = null;
     }
 
     private static Reply send(CapeCalls.Kind kind, String galleryId, String query, String style, int limit, String cursor, byte[] body) throws Exception {
@@ -690,9 +711,10 @@ public final class CapeHttp {
                 .url(uri.toString())
                 .header("User-Agent", CapeCalls.USER_AGENT)
                 .header("Accept", "application/json, image/png");
-        String header = CapeCalls.sessionHeader(auth ? bearer : null);
+        CachedSession current = cachedSession;
+        String header = CapeCalls.sessionHeader(auth && current != null ? current.token() : null);
         if (header != null) {
-            if (!ClientSettings.get().baseUrl.equals(bearerBase) || !ServiceUrl.sameOrigin(uri.toString(), bearerBase))
+            if (!ClientSettings.get().baseUrl.equals(current.base()) || !ServiceUrl.sameOrigin(uri.toString(), current.base()))
                 throw new CatalogClient.Failure(401, "signin");
             builder.header("Authorization", header);
         }
