@@ -43,6 +43,7 @@ gradle.projectsEvaluated {
         if (!project.path.matches(Regex(":(?:forge:|neoforge:)?\\d+\\.\\d+(?:\\.\\d+)?"))) return@mapNotNull null
         project.tasks.findByName("remapJar") ?: project.tasks.findByName("jar")
     }.distinctBy { it.project.path }.toList()
+    val verifications = jars.mapNotNull { it.project.tasks.findByName("verifyReleaseJar") }
     fun archiveFile(task: org.gradle.api.Task): java.io.File {
         val prop = task.property("archiveFile") as org.gradle.api.file.RegularFileProperty
         return prop.get().asFile
@@ -52,7 +53,7 @@ gradle.projectsEvaluated {
         return prop.get()
     }
     releaseAll.configure {
-        dependsOn(jars)
+        dependsOn(jars, verifications)
         doLast {
             val dist = rootProject.layout.projectDirectory.dir("dist").asFile
             dist.mkdirs()

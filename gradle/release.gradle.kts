@@ -77,15 +77,20 @@ val releaseServiceUrl = providers.gradleProperty("serviceUrl")
     .orElse(providers.gradleProperty("quarkos.serviceUrl"))
     .orElse("http://127.0.0.1:8787")
     .map { it.trim() }
+val releaseBuild = providers.gradleProperty("release").orNull == "true" ||
+    gradle.startParameter.taskNames.any { it.substringAfterLast(':') == "releaseAll" }
 val allowLocalService = providers.gradleProperty("allowLocalService").orNull == "true"
 val serviceResources = layout.buildDirectory.dir("generated/release-service")
 val writeServiceDefault = tasks.register("writeServiceDefault") {
     inputs.property("serviceUrl", releaseServiceUrl)
+    inputs.property("releaseBuild", releaseBuild)
+    inputs.property("allowLocalService", allowLocalService)
     outputs.dir(serviceResources)
     val url = releaseServiceUrl
     val destination = serviceResources
+    val allowLocal = !releaseBuild || allowLocalService
     doLast {
-        validateReleaseService(url.get(), true)
+        validateReleaseService(url.get(), allowLocal)
         val file = destination.get().file("quarkos_capes-service.properties").asFile
         file.parentFile.mkdirs()
         val properties = Properties().apply { setProperty("serviceUrl", url.get()) }
