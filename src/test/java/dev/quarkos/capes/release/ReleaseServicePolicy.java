@@ -55,6 +55,11 @@ public final class ReleaseServicePolicy {
                 local = true;
             }
         }
+        boolean http = "http".equals(uri.getScheme());
+        if (http && (!allowLocal || !local)) {
+            throw new IllegalArgumentException(
+                    "Release serviceUrl must use HTTPS for non-local hosts (" + value + ").");
+        }
         if (!allowLocal && local) {
             throw new IllegalArgumentException(
                     "Release jar has a loopback/example service URL (" + value + "). Set -PserviceUrl=<production URL>; "
