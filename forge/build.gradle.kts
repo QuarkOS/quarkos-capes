@@ -8,6 +8,7 @@ import org.objectweb.asm.Opcodes
 import org.objectweb.asm.commons.ClassRemapper
 import org.objectweb.asm.commons.Remapper
 import java.util.UUID
+import java.util.zip.GZIPInputStream
 import java.util.zip.ZipEntry
 import java.util.zip.ZipInputStream
 import java.util.zip.ZipOutputStream
@@ -36,24 +37,53 @@ private fun forge1201Load() {
     val roots = listOfNotNull(System.getenv("GRADLE_USER_HOME")?.let { File(it, sub) },
         File(System.getProperty("user.home"), ".gradle/$sub"))
     val srg = roots.filter { it.isDirectory }.flatMap { it.walkTopDown().filter { f -> f.isFile && f.name == "mcp-srg.srg" }.toList() }
-        .firstOrNull() ?: error("mcp-srg.srg not found under ${roots.joinToString()}: run :forge:1.20.1:runClient once to let ForgeGradle write it")
-    srg.forEachLine { line ->
-        when {
-            line.startsWith("MD: ") -> {
-                val parts = line.split(' ')
-                val slash = parts[1].lastIndexOf('/')
-                val srgSlash = parts[3].lastIndexOf('/')
-                val owner = parts[1].substring(0, slash)
-                val name = parts[1].substring(slash + 1)
-                forge1201Methods["$owner.$name${parts[2]}"] = parts[3].substring(srgSlash + 1)
+        .firstOrNull()
+    if (srg != null) {
+        srg.forEachLine { line ->
+            when {
+                line.startsWith("MD: ") -> {
+                    val parts = line.split(' ')
+                    val slash = parts[1].lastIndexOf('/')
+                    val srgSlash = parts[3].lastIndexOf('/')
+                    val owner = parts[1].substring(0, slash)
+                    val name = parts[1].substring(slash + 1)
+                    forge1201Methods["$owner.$name${parts[2]}"] = parts[3].substring(srgSlash + 1)
+                }
+                line.startsWith("FD: ") -> {
+                    val parts = line.split(' ')
+                    val slash = parts[1].lastIndexOf('/')
+                    val srgSlash = parts[2].lastIndexOf('/')
+                    val owner = parts[1].substring(0, slash)
+                    val name = parts[1].substring(slash + 1)
+                    forge1201Fields["$owner.$name"] = parts[2].substring(srgSlash + 1)
+                }
             }
-            line.startsWith("FD: ") -> {
-                val parts = line.split(' ')
-                val slash = parts[1].lastIndexOf('/')
-                val srgSlash = parts[2].lastIndexOf('/')
-                val owner = parts[1].substring(0, slash)
-                val name = parts[1].substring(slash + 1)
-                forge1201Fields["$owner.$name"] = parts[2].substring(srgSlash + 1)
+        }
+    } else {
+        // On fresh CI runners where :forge:1.20.1:runClient has never been run, ForgeGradle's
+        // mavenizer cache already contains official -> SRG mappings in official-1.20.1-obf.tsrg.gz.
+        val mcpSub = "caches/minecraftforge/forgegradle/mavenizer/caches/mcp/de/oceanlabs/mcp/mcp_config"
+        val mcpRoots = listOfNotNull(System.getenv("GRADLE_USER_HOME")?.let { File(it, mcpSub) },
+            File(System.getProperty("user.home"), ".gradle/$mcpSub"))
+        val tsrg = mcpRoots.filter { it.isDirectory }
+            .flatMap { it.walkTopDown().filter { f -> f.isFile && f.name == "official-1.20.1-obf.tsrg.gz" }.toList() }
+            .firstOrNull()
+            ?: error("mcp-srg.srg not found under ${roots.joinToString()} and official-1.20.1-obf.tsrg.gz not found under ${mcpRoots.joinToString()}: run :forge:1.20.1:runClient once to let ForgeGradle write it")
+        GZIPInputStream(tsrg.inputStream()).bufferedReader().useLines { lines ->
+            var currentClass: String? = null
+            lines.forEach { line ->
+                if (line.isEmpty() || line.startsWith("tsrg2 ") || line.startsWith("\t\t")) return@forEach
+                if (!line.startsWith("\t")) {
+                    val parts = line.split(' ')
+                    currentClass = if (parts.size >= 2) parts[0] else null
+                } else {
+                    val owner = currentClass ?: return@forEach
+                    val parts = line.substring(1).split(' ')
+                    when (parts.size) {
+                        2 -> forge1201Fields["$owner.${parts[0]}"] = parts[1]
+                        3 -> forge1201Methods["$owner.${parts[0]}${parts[1]}"] = parts[2]
+                    }
+                }
             }
         }
     }
