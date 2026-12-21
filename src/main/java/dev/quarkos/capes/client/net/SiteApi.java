@@ -11,6 +11,7 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.network.chat.Component;
 import java.util.*;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 
 /** Minecraft adapter. Metadata uses the service pool; images use the bounded download pool. */
@@ -42,9 +43,12 @@ public final class SiteApi {
     public static String message(String key) { return Component.translatable("text.quarkos_capes.site." + key).getString(); }
     @FunctionalInterface public interface Work<T> { T run() throws Exception; }
     public static <T> void work(Work<T> work, Consumer<T> ok, Consumer<String> fail) {
+        workOn(CapeHttp::execute, work, ok, fail);
+    }
+    private static <T> void workOn(java.util.function.Predicate<Runnable> runner, Work<T> work, Consumer<T> ok, Consumer<String> fail) {
         if (ClientSettings.get().localOnly) { fail.accept(message("offline")); return; }
         String base = ClientSettings.get().baseUrl;
-        if (!CapeHttp.execute(() -> {
+        if (!runner.test(() -> {
             try {
                 if (ClientSettings.get().localOnly || !base.equals(ClientSettings.get().baseUrl)) throw new CatalogClient.Failure(0,"offline");
                 T result = work.run();
@@ -108,21 +112,32 @@ public final class SiteApi {
         return cape;
     }
     public static void image(CatalogClient.Item item, Consumer<byte[]> ok, Consumer<String> fail) {
+        image(item, null, ok, fail);
+    }
+    public static void image(CatalogClient.Item item, BooleanSupplier stillValid, Consumer<byte[]> ok, Consumer<String> fail) {
         if (ClientSettings.get().localOnly) { fail.accept(message("offline")); return; }
+        if (stillValid != null && !stillValid.getAsBoolean()) return;
         String base = ClientSettings.get().baseUrl;
-        if (!CapeHttp.download(() -> {
+        if (!CapeHttp.download(stillValid, () -> {
+            if (stillValid != null && !stillValid.getAsBoolean()) return;
             try {
                 byte[] bytes = CapeHttp.siteImage(base, item.textureUrl());
+                if (stillValid != null && !stillValid.getAsBoolean()) return;
                 if (!item.sha256().isBlank()) {
                     String hash = java.util.HexFormat.of().formatHex(java.security.MessageDigest.getInstance("SHA-256").digest(bytes));
                     if (!hash.equalsIgnoreCase(item.sha256())) throw new java.io.IOException("hash");
                 }
+                if (stillValid != null && !stillValid.getAsBoolean()) return;
                 byte[] png = CatalogTexture.localPng(item, bytes);
+                if (stillValid != null && !stillValid.getAsBoolean()) return;
                 Minecraft.getInstance().execute(() -> {
                     if (!ClientSettings.get().localOnly && base.equals(ClientSettings.get().baseUrl)) ok.accept(png);
                     else fail.accept(message("offline"));
                 });
-            } catch (Exception e) { Minecraft.getInstance().execute(() -> fail.accept(failure(e))); }
+            } catch (Exception e) {
+                if (stillValid != null && !stillValid.getAsBoolean()) return;
+                Minecraft.getInstance().execute(() -> fail.accept(failure(e)));
+            }
         })) fail.accept(message("busy"));
     }
     public static void tick(Minecraft client) {
@@ -142,7 +157,7 @@ public final class SiteApi {
         String base = ClientSettings.get().baseUrl;
         String path = "/v1/players/wearing?uuids=" + String.join(",",ids.stream().map(UUID::toString).toList());
         if (!PENDING.add(path)) return;
-        work(() -> {
+        workOn(CapeHttp::poll, () -> {
             try { return CatalogClient.players(CLIENT.request(base,"GET",path,null,null).text()); }
             finally { PENDING.remove(path); }
         }, players -> {

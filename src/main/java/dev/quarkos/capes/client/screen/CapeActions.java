@@ -1,6 +1,7 @@
 package dev.quarkos.capes.client.screen;
 
 import dev.quarkos.capes.client.local.ClientSettings;
+import dev.quarkos.capes.client.local.LocalFiles;
 import dev.quarkos.capes.client.local.OwnerCape;
 import dev.quarkos.capes.client.render.CapeBook;
 
@@ -12,18 +13,21 @@ public final class CapeActions {
     public static void bands() {
         OwnerCape.set(OwnerCape.sampleBands());
         ClientSettings.get().equippedGalleryId = null;
+        LocalFiles.markDirty();
         CapeBook.draft = OwnerCape.get();
     }
 
     public static void slide() {
         OwnerCape.set(OwnerCape.sampleSlide());
         ClientSettings.get().equippedGalleryId = null;
+        LocalFiles.markDirty();
         CapeBook.draft = OwnerCape.get();
     }
 
     public static void cloak() {
         OwnerCape.set(OwnerCape.sampleCloak());
         ClientSettings.get().equippedGalleryId = null;
+        LocalFiles.markDirty();
         CapeBook.draft = OwnerCape.get();
     }
 
@@ -39,6 +43,7 @@ public final class CapeActions {
             cape.modelJson = null;
         }
         cape.animateFrames = animate;
+        LocalFiles.markDirty();
         CapeBook.draft = cape;
     }
 

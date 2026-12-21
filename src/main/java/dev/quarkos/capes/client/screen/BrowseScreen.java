@@ -14,6 +14,7 @@ import net.minecraft.network.chat.Component;
 
 import java.util.List;
 import java.util.Map;
+import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 
 /** The website catalog and its account-wide wearing reference. */
@@ -23,6 +24,10 @@ public final class BrowseScreen extends CapeBrowserScreen<CatalogClient.Item> {
         void page(CatalogClient.Query query, Consumer<CatalogClient.Page> ready, Consumer<String> error);
         void detail(CatalogClient.Item item, Consumer<CatalogClient.Item> ready, Consumer<String> error);
         void image(CatalogClient.Item item, Consumer<byte[]> ready, Consumer<String> error);
+        default void image(CatalogClient.Item item, BooleanSupplier stillValid, Consumer<byte[]> ready, Consumer<String> error) {
+            if (!stillValid.getAsBoolean()) return;
+            image(item, ready, error);
+        }
         void wearing(Consumer<CatalogClient.Item> ready, Consumer<String> error);
         void wear(CatalogClient.Item item, Consumer<CatalogClient.Item> ready, Consumer<String> error);
         void unwear(Consumer<String> ready, Consumer<String> error);
@@ -39,8 +44,11 @@ public final class BrowseScreen extends CapeBrowserScreen<CatalogClient.Item> {
             else SiteApi.detail(item, ready, error);
         }
         @Override public void image(CatalogClient.Item item, Consumer<byte[]> ready, Consumer<String> error) {
-            if (LabyGallery.SOURCE.equals(item.source())) LabyGallery.image(item, ready, error);
-            else SiteApi.image(item, ready, error);
+            image(item, () -> true, ready, error);
+        }
+        @Override public void image(CatalogClient.Item item, BooleanSupplier stillValid, Consumer<byte[]> ready, Consumer<String> error) {
+            if (LabyGallery.SOURCE.equals(item.source())) LabyGallery.image(item, stillValid, ready, error);
+            else SiteApi.image(item, stillValid, ready, error);
         }
         @Override public void wearing(Consumer<CatalogClient.Item> ready, Consumer<String> error) { SiteApi.wearing(ready, error); }
         @Override public void wear(CatalogClient.Item item, Consumer<CatalogClient.Item> ready, Consumer<String> error) { SiteApi.wear(item, ready, error); }
@@ -227,9 +235,23 @@ public final class BrowseScreen extends CapeBrowserScreen<CatalogClient.Item> {
         }, error);
     }
 
+    public static boolean reusablePreview(CatalogClient.Item item) {
+        return item != null && LabyGallery.SOURCE.equals(item.source());
+    }
+
+    @Override
+    protected boolean thumbnailCarriesPreview(CatalogClient.Item item) {
+        return reusablePreview(item);
+    }
+
     @Override
     protected void requestThumbnail(CatalogClient.Item item, Consumer<OwnerCape> ready, Consumer<String> error) {
         catalog.image(item, png -> ready.accept(SiteApi.owner(item, png)), error);
+    }
+
+    @Override
+    protected void requestThumbnail(CatalogClient.Item item, BooleanSupplier stillValid, Consumer<OwnerCape> ready, Consumer<String> error) {
+        catalog.image(item, stillValid, png -> ready.accept(SiteApi.owner(item, png)), error);
     }
 
     @Override

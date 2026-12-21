@@ -3,6 +3,7 @@ package dev.quarkos.capes.client.render;
 import dev.quarkos.capes.client.local.ClientSettings;
 import dev.quarkos.capes.client.local.OwnerCape;
 import dev.quarkos.capes.sim.CapeModelJson;
+import dev.quarkos.capes.sim.StripFrames;
 import net.minecraft.resources.Identifier;
 
 import java.util.List;
@@ -25,11 +26,21 @@ public final class CapeBook {
             int frameHeight,
             int[] delays,
             boolean animate,
-            String modelJson
+            String modelJson,
+            StripFrames.Timeline timeline
     ) {
+        public Choice(Kind kind, Identifier texture, boolean vertical, int frames, int frameWidth, int frameHeight,
+                      int[] delays, boolean animate, String modelJson) {
+            this(kind, texture, vertical, frames, frameWidth, frameHeight, delays, animate, modelJson, StripFrames.Timeline.of(delays));
+        }
     }
 
-    public record Remote(String style, boolean animateFrames, int frameCount, int frameWidth, int frameHeight, int[] delays, String modelJson, String status) {
+    public record Remote(String style, boolean animateFrames, int frameCount, int frameWidth, int frameHeight,
+                         int[] delays, String modelJson, String status, StripFrames.Timeline timeline) {
+        public Remote(String style, boolean animateFrames, int frameCount, int frameWidth, int frameHeight,
+                      int[] delays, String modelJson, String status) {
+            this(style, animateFrames, frameCount, frameWidth, frameHeight, delays, modelJson, status, StripFrames.Timeline.of(delays));
+        }
     }
 
     private static final Map<UUID, String> REMOTE_SOURCES = new ConcurrentHashMap<>();
@@ -204,7 +215,7 @@ public final class CapeBook {
             case "model" -> Kind.MODEL;
             default -> Kind.QUAD;
         };
-        return new Choice(kind, image.id(), false, Math.max(1, cape.frameCount), cape.frameWidth, cape.frameHeight, cape.frameDelayMs, cape.animateFrames, cape.modelJson);
+        return new Choice(kind, image.id(), false, Math.max(1, cape.frameCount), cape.frameWidth, cape.frameHeight, cape.frameDelayMs, cape.animateFrames, cape.modelJson, cape.timeline());
     }
 
     private static Choice fromRemote(Remote remote, CapeTextures.Image image) {
@@ -213,7 +224,7 @@ public final class CapeBook {
             case "model" -> Kind.MODEL;
             default -> Kind.QUAD;
         };
-        return new Choice(kind, image.id(), image.vertical(), Math.max(1, remote.frameCount), remote.frameWidth, remote.frameHeight, remote.delays, remote.animateFrames, remote.modelJson);
+        return new Choice(kind, image.id(), image.vertical(), Math.max(1, remote.frameCount), remote.frameWidth, remote.frameHeight, remote.delays, remote.animateFrames, remote.modelJson, remote.timeline);
     }
 
     public static List<CapeModelJson.Cube> cubes(Choice choice) {

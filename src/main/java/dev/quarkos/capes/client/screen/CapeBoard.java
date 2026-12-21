@@ -41,6 +41,7 @@ public final class CapeBoard {
     public static void equipSample(String id) {
         OwnerCape.set(CapeThumbs.sample(id));
         ClientSettings.get().equippedGalleryId = null;
+        LocalFiles.markDirty();
         show();
     }
 
@@ -59,6 +60,7 @@ public final class CapeBoard {
     public static void unequipLocal() {
         OwnerCape.set(new OwnerCape());
         ClientSettings.get().equippedGalleryId = null;
+        LocalFiles.markDirty();
         show();
     }
 
@@ -73,6 +75,7 @@ public final class CapeBoard {
             cape.modelJson = null;
         }
         cape.animateFrames = "frames".equals(style) || ("wave".equals(style) && cape.animateFrames);
+        LocalFiles.markDirty();
         show();
     }
 
@@ -93,11 +96,13 @@ public final class CapeBoard {
         if ("model".equals(cape.style) && cape.modelJson == null) {
             cape.modelJson = OwnerCape.sampleCloak().modelJson;
         }
+        LocalFiles.markDirty();
         show();
     }
 
     public static void animation(boolean on) {
         OwnerCape.get().animateFrames = on;
+        LocalFiles.markDirty();
         show();
     }
 
@@ -150,14 +155,17 @@ public final class CapeBoard {
 
     public static void showOthers(boolean on) {
         settings().showOthers = on;
+        LocalFiles.markDirty();
     }
 
     public static void localOnly(boolean on) {
         settings().localOnly = on;
+        LocalFiles.markDirty();
     }
 
     public static void elytra(boolean on) {
         settings().enableElytraTexture = on;
+        LocalFiles.markDirty();
     }
 
     public static void provider(String provider, boolean on) {
@@ -169,8 +177,10 @@ public final class CapeBoard {
             case "cosmetica" -> settings.enableCosmetica = on;
             case "cloaksplus" -> settings.enableCloaksPlus = on;
             default -> {
+                return;
             }
         }
+        LocalFiles.markDirty();
     }
 
     public static void publish(Consumer<String> note) {
@@ -214,18 +224,30 @@ public final class CapeBoard {
     }
 
     public static void discard() {
-        LocalFiles.load();
-        show();
+        discard(ignored -> { });
+    }
+
+    public static void discard(Consumer<Boolean> done) {
+        LocalFiles.loadAsync(applied -> {
+            if (applied) {
+                show();
+            }
+            if (done != null) {
+                done.accept(applied);
+            }
+        });
     }
 
     public static void baseUrl(String url) {
         if (dev.quarkos.capes.client.net.ServiceUrl.valid(url)) {
             settings().baseUrl = url.trim();
+            LocalFiles.markDirty();
         }
     }
 
     private static void cloth(WaveCloth.Movement movement, WaveCloth.Mesh mesh, WaveCloth.Wind wind, int gravity, int height, int strafe, boolean vector) {
         settings().cloth = new WaveCloth.Settings(movement, mesh, wind, gravity, height, strafe, vector).clamped();
+        LocalFiles.markDirty();
     }
 
     private static ClientSettings settings() {
