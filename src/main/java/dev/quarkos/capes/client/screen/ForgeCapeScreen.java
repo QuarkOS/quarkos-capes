@@ -20,6 +20,8 @@ import net.minecraft.client.gui.components.AbstractSliderButton;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.network.chat.Component;
 
+import java.util.HashMap;
+import java.util.Map;
 import java.util.function.Consumer;
 import java.util.function.IntConsumer;
 
@@ -31,6 +33,10 @@ public final class ForgeCapeScreen extends CapeUiScreen {
     private Rect pane, serviceLabel;
     private String note = "";
     private String serviceText;
+    private Boolean draftLocalOnly;
+    private Boolean draftShowOthers;
+    private Boolean draftElytra;
+    private final Map<String, Boolean> draftProviders = new HashMap<>();
     private int page, row, rowsPerPage;
 
     ForgeCapeScreen(Screen parent, SettingsTab tab) {
@@ -75,7 +81,8 @@ public final class ForgeCapeScreen extends CapeUiScreen {
             }
             case SOURCES -> {
                 for (String provider : CapeCalls.PROVIDERS) {
-                    toggle("toggle." + provider, settings.providerEnabled(provider), value -> CapeBoard.provider(provider, value));
+                    boolean enabled = draftProviders.getOrDefault(provider, settings.providerEnabled(provider));
+                    toggle("toggle." + provider, enabled, value -> draftProviders.put(provider, value));
                 }
                 //? if dev_catalog {
                 /^if (LabyCatalog.enabled()) {
@@ -86,9 +93,9 @@ public final class ForgeCapeScreen extends CapeUiScreen {
                 ^///?}
             }
             case ADVANCED -> {
-                toggle("toggle.local_only", settings.localOnly, CapeBoard::localOnly);
-                toggle("toggle.show_others", settings.showOthers, CapeBoard::showOthers);
-                toggle("toggle.elytra", settings.enableElytraTexture, CapeBoard::elytra);
+                toggle("toggle.local_only", draftLocalOnly != null ? draftLocalOnly : settings.localOnly, value -> draftLocalOnly = value);
+                toggle("toggle.show_others", draftShowOthers != null ? draftShowOthers : settings.showOthers, value -> draftShowOthers = value);
+                toggle("toggle.elytra", draftElytra != null ? draftElytra : settings.enableElytraTexture, value -> draftElytra = value);
                 toggle("preview.back", CapeBook.previewBack, value -> CapeBook.previewBack = value);
                 serviceUrl();
             }
@@ -103,15 +110,22 @@ public final class ForgeCapeScreen extends CapeUiScreen {
         Rect footer = new Rect(x, frame.bottom() - CapeTheme.CONTROL, w, CapeTheme.CONTROL);
         Rect buttons = new Rect(footer.right() - footer.width() / 2, footer.y(), footer.width() / 2, footer.height());
         button(text("button.discard"), buttons.cell(0, 2, 4), Face.BUTTON, () -> {
+            clearDrafts();
             CapeBoard.discard();
-            serviceText = null;
             note = text("status.discarded").getString();
             init();
         });
-        button(text("button.save_quit"), buttons.cell(1, 2, 4), Face.PRIMARY, () -> CapeBoard.save(message -> {
-            note = message;
-            if (minecraft.screen == this && message.equals(text("status.saved").getString())) onClose();
-        }));
+        button(text("button.save_quit"), buttons.cell(1, 2, 4), Face.PRIMARY, () -> {
+            if (serviceText != null && !ServiceUrl.valid(serviceText)) {
+                note = text("ui.invalid_url").getString();
+                return;
+            }
+            commitDrafts();
+            CapeBoard.save(message -> {
+                note = message;
+                if (minecraft.screen == this && message.equals(text("status.saved").getString())) onClose();
+            });
+        });
         if (lastPage > 0) {
             Rect pager = new Rect(footer.x(), footer.y(), Math.min(132, footer.width() / 2 - 6), footer.height());
             button(text("site.previous"), pager.cell(0, 2, 4), Face.BUTTON, () -> turn(-1)).active = page > 0;
@@ -169,11 +183,25 @@ public final class ForgeCapeScreen extends CapeUiScreen {
         input.setValue(serviceText == null ? ClientSettings.get().baseUrl : serviceText);
         input.setResponder(value -> {
             serviceText = value;
-            if (ServiceUrl.valid(value)) {
-                CapeBoard.baseUrl(value);
-                note = "";
-            } else note = text("ui.invalid_url").getString();
+            note = ServiceUrl.valid(value) ? "" : text("ui.invalid_url").getString();
         });
+    }
+
+    private void commitDrafts() {
+        if (draftLocalOnly != null) CapeBoard.localOnly(draftLocalOnly);
+        if (draftShowOthers != null) CapeBoard.showOthers(draftShowOthers);
+        if (draftElytra != null) CapeBoard.elytra(draftElytra);
+        draftProviders.forEach(CapeBoard::provider);
+        if (serviceText != null) CapeBoard.baseUrl(serviceText);
+        clearDrafts();
+    }
+
+    private void clearDrafts() {
+        draftLocalOnly = null;
+        draftShowOthers = null;
+        draftElytra = null;
+        draftProviders.clear();
+        serviceText = null;
     }
 
     @Override
