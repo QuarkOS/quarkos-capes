@@ -1,5 +1,6 @@
-package dev.quarkos.capes.client;
+package dev.quarkos.capes.client.harness;
 
+import dev.quarkos.capes.client.McBridge;
 import dev.quarkos.capes.client.local.ClientSettings;
 import dev.quarkos.capes.client.local.OwnerCape;
 import dev.quarkos.capes.client.render.CapeBook;

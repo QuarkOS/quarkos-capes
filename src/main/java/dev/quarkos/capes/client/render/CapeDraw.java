@@ -163,9 +163,11 @@ public final class CapeDraw {
         if (!cloth) rotateRigid(pose, pitch, sway);
         collector.submitCustomGeometry(pose, McBridge.cutout(choice.texture(), choice.kind()), (entry, consumer) -> {
             draw(quads, entry, consumer, preview ? 15728880 : light, id, choice, preview, frame);
-            if (DevFlags.HARNESS && !preview && !CapeRenderPass.shadow()) {
-                if (cloth) dev.quarkos.capes.client.harness.CapeMotionCapture.cloth(id, quads);
-                else dev.quarkos.capes.client.harness.CapeMotionCapture.rigid(id, choice.kind(), pitch, sway);
+            if (DevFlags.HARNESS) {
+                if (!preview && !CapeRenderPass.shadow()) {
+                    if (cloth) dev.quarkos.capes.client.harness.CapeMotionCapture.cloth(id, quads);
+                    else dev.quarkos.capes.client.harness.CapeMotionCapture.rigid(id, choice.kind(), pitch, sway);
+                }
             }
         });
     }

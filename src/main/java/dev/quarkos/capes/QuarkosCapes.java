@@ -33,11 +33,15 @@ public final class QuarkosCapes implements ClientModInitializer {
     @Override
     public void onInitializeClient() {
         bootstrap();
-        ClientTickEvents.START_CLIENT_TICK.register(client -> {
-            if (Boolean.getBoolean("quarkos_capes.store")) {
-                dev.quarkos.capes.client.StoreCapture.beforeTick(client);
-            }
-        });
+        if (dev.quarkos.capes.DevFlags.HARNESS) {
+            ClientTickEvents.START_CLIENT_TICK.register(client -> {
+                if (dev.quarkos.capes.DevFlags.HARNESS) {
+                    if (Boolean.getBoolean("quarkos_capes.store")) {
+                        dev.quarkos.capes.client.harness.StoreCapture.beforeTick(client);
+                    }
+                }
+            });
+        }
         ClientTickEvents.END_CLIENT_TICK.register(QuarkosCapes::tick);
     }
     //?}
@@ -63,8 +67,10 @@ public final class QuarkosCapes implements ClientModInitializer {
                 || client.screen instanceof net.minecraft.client.gui.screens.TitleScreen) && OPEN != null && OPEN.consumeClick()) {
             McBridge.setScreen(client, CapeScreens.open(client.screen));
         }
-        if (Boolean.getBoolean("quarkos_capes.prodSmoke")) {
-            dev.quarkos.capes.client.ProdSmoke.tick(client);
+        if (dev.quarkos.capes.DevFlags.HARNESS) {
+            if (Boolean.getBoolean("quarkos_capes.prodSmoke")) {
+                dev.quarkos.capes.client.harness.ProdSmoke.tick(client);
+            }
         }
         CapeScreens.tick(client.screen);
         CapeDraw.tickTryOn(client);
@@ -74,8 +80,10 @@ public final class QuarkosCapes implements ClientModInitializer {
             CapeBook.draft = null;
             CapeBook.previewState = null;
         }
-        if (Boolean.getBoolean("quarkos_capes.store")) {
-            dev.quarkos.capes.client.StoreCapture.tick(client);
+        if (dev.quarkos.capes.DevFlags.HARNESS) {
+            if (Boolean.getBoolean("quarkos_capes.store")) {
+                dev.quarkos.capes.client.harness.StoreCapture.tick(client);
+            }
         }
     }
 }
