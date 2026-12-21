@@ -43,9 +43,9 @@ public class CapeLayerMixin {
                 client.getCameraEntity() == player, client.options.getCameraType().isFirstPerson(), CapeRenderPass.shadow())) {
             ci.cancel(); return;
         }
-        if (player.isInvisible() || player.isSpectator() || player.isSleeping()
-                || player.getItemBySlot(net.minecraft.world.entity.EquipmentSlot.CHEST).is(net.minecraft.world.item.Items.ELYTRA)
-                || !(local ? client.options.isModelPartEnabled(PlayerModelPart.CAPE) : player.isModelPartShown(PlayerModelPart.CAPE))) {
+        if (!CapeRenderPass.visible(player.isInvisible(), player.isSpectator(), player.isSleeping(),
+                player.getItemBySlot(net.minecraft.world.entity.EquipmentSlot.CHEST).is(net.minecraft.world.item.Items.ELYTRA),
+                local, client.options.isModelPartEnabled(PlayerModelPart.CAPE), player.isModelPartShown(PlayerModelPart.CAPE))) {
             if (local) CapeLayerWatch.hidden();
             ci.cancel(); return;
         }
@@ -122,9 +122,9 @@ public class CapeLayerMixin {
                 client.options.getCameraType().isFirstPerson(), CapeRenderPass.shadow())) {
             ci.cancel(); return;
         }
-        if (state.isInvisible || state.isSpectator
-                || state.chestEquipment.is(net.minecraft.world.item.Items.ELYTRA)
-                || !(local ? client.options.isModelPartEnabled(PlayerModelPart.CAPE) : state.showCape)) {
+        if (!CapeRenderPass.visible(state.isInvisible, state.isSpectator, state.hasPose(net.minecraft.world.entity.Pose.SLEEPING),
+                state.chestEquipment.is(net.minecraft.world.item.Items.ELYTRA),
+                local, client.options.isModelPartEnabled(PlayerModelPart.CAPE), state.showCape)) {
             if (local) CapeLayerWatch.hidden();
             ci.cancel(); return;
         }
@@ -180,9 +180,9 @@ public class CapeLayerMixin {
                 client.options.getCameraType().isFirstPerson(), CapeRenderPass.shadow())) {
             ci.cancel(); return;
         }
-        if (state.isInvisible || state.isSpectator || state.hasPose(net.minecraft.world.entity.Pose.SLEEPING)
-                || hasLayer(state.chestEquipment, net.minecraft.client.resources.model.EquipmentClientInfo.LayerType.WINGS)
-                || !(local ? client.options.isModelPartEnabled(PlayerModelPart.CAPE) : state.showCape)) {
+        if (!CapeRenderPass.visible(state.isInvisible, state.isSpectator, state.hasPose(net.minecraft.world.entity.Pose.SLEEPING),
+                hasLayer(state.chestEquipment, net.minecraft.client.resources.model.EquipmentClientInfo.LayerType.WINGS),
+                local, client.options.isModelPartEnabled(PlayerModelPart.CAPE), state.showCape)) {
             if (local) CapeLayerWatch.hidden();
             ci.cancel(); return;
         }
@@ -215,7 +215,8 @@ public class CapeLayerMixin {
             return;
         }
         pose.pushPose();
-        if (hasLayer(state.chestEquipment, net.minecraft.client.resources.model.EquipmentClientInfo.LayerType.HUMANOID)) {
+        if (CapeRenderPass.chestArmorOffset(!state.chestEquipment.isEmpty(),
+                hasLayer(state.chestEquipment, net.minecraft.client.resources.model.EquipmentClientInfo.LayerType.HUMANOID))) {
             pose.translate(0.0F, -0.053125F, 0.06875F);
         }
         ((CapeLayer) (Object) this).getParentModel().body.translateAndRotate(pose);

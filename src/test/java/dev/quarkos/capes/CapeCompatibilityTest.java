@@ -37,4 +37,30 @@ class CapeCompatibilityTest {
         assertFalse(CapeRenderPass.worldDraw(true, true));
         assertTrue(CapeRenderPass.worldDraw(false, false));
     }
+
+    @Test void visibilityGuardRejectsInvisibleSpectatorSleepingAndWings() {
+        assertTrue(CapeRenderPass.visible(false, false, false, false, true, true, true));
+        assertFalse(CapeRenderPass.visible(true, false, false, false, true, true, true));
+        assertFalse(CapeRenderPass.visible(false, true, false, false, true, true, true));
+        assertFalse(CapeRenderPass.visible(false, false, true, false, true, true, true));
+        assertFalse(CapeRenderPass.visible(false, false, false, true, true, true, true));
+        assertFalse(CapeRenderPass.visible(true, false, false, false, false, true, true));
+        assertFalse(CapeRenderPass.visible(false, true, false, false, false, true, true));
+        assertFalse(CapeRenderPass.visible(false, false, true, false, false, true, true));
+        assertFalse(CapeRenderPass.visible(false, false, false, true, false, true, true));
+    }
+
+    @Test void visibilityGuardAppliesLocalAndRemoteCapeTogglesIndependently() {
+        assertTrue(CapeRenderPass.visible(false, false, false, false, true, true, false));
+        assertFalse(CapeRenderPass.visible(false, false, false, false, true, false, true));
+        assertTrue(CapeRenderPass.visible(false, false, false, false, false, false, true));
+        assertFalse(CapeRenderPass.visible(false, false, false, false, false, true, false));
+    }
+
+    @Test void chestArmorOffsetRequiresBothChestItemAndHumanoidLayer() {
+        assertFalse(CapeRenderPass.chestArmorOffset(false, false));
+        assertFalse(CapeRenderPass.chestArmorOffset(true, false));
+        assertFalse(CapeRenderPass.chestArmorOffset(false, true));
+        assertTrue(CapeRenderPass.chestArmorOffset(true, true));
+    }
 }
