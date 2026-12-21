@@ -32,6 +32,52 @@ stonecutter {
 rootProject.name = "quarkos-capes"
 
 gradle.projectsEvaluated {
+    val targetRegex = Regex(":(?:forge:|neoforge:)?\\d+\\.\\d+(?:\\.\\d+)?")
+    val targetProjects = rootProject.subprojects
+        .filter { it.path.matches(targetRegex) }
+        .distinctBy { it.path }
+        .toList()
+    val buildTasks = targetProjects.mapNotNull { it.tasks.findByName("build") }
+    rootProject.tasks.register("buildAll") {
+        group = "build"
+        description = "Compile, test, and verify every Fabric, Forge, and NeoForge target."
+        dependsOn(buildTasks)
+    }
+    rootProject.tasks.register("exportSmokeMatrix") {
+        group = "verification"
+        description = "Export tab-separated production smoke metadata for every Stonecutter target."
+        notCompatibleWithConfigurationCache("Reads evaluated Stonecutter subproject metadata.")
+        outputs.upToDateWhen { false }
+        val outPath = rootProject.providers.gradleProperty("smokeMatrixOut")
+            .orElse(rootProject.layout.buildDirectory.file("prod-smoke/matrix.tsv").map { it.asFile.absolutePath })
+        val rows = targetProjects.map { project ->
+            val loader = when {
+                project.path.startsWith(":neoforge:") -> "neoforge"
+                project.path.startsWith(":forge:") -> "forge"
+                else -> "fabric"
+            }
+            val mc = project.name
+            val javaMajor = project.extensions.extraProperties.get("smoke.javaMajor").toString()
+            val installer = project.extensions.extraProperties.get("smoke.installer").toString()
+            val fabricApi = project.extensions.extraProperties.get("smoke.fabricApi").toString()
+            val unobfuscated = project.extensions.extraProperties.get("smoke.unobfuscated").toString()
+            listOf(loader, mc, javaMajor, installer, fabricApi, unobfuscated)
+        }.sortedWith(
+            compareBy<List<String>> { it[0] }
+                .thenBy { row ->
+                    val parts = row[1].split('.').map { it.toIntOrNull() ?: 0 }
+                    parts.getOrElse(0) { 0 } * 1_000_000 + parts.getOrElse(1) { 0 } * 1_000 + parts.getOrElse(2) { 0 }
+                }
+        ).map { it.joinToString("\t") }
+        doLast {
+            val header = "loader\tmc\tjava\tinstaller\tfabric_api\tunobfuscated"
+            val lines = listOf(header) + rows
+            val outFile = java.io.File(outPath.get())
+            outFile.parentFile?.mkdirs()
+            outFile.writeText(lines.joinToString("\n", postfix = "\n"))
+            lines.forEach { println(it) }
+        }
+    }
     val releaseAll = rootProject.tasks.register("releaseAll") {
         group = "build"
         description = "Build every Fabric, Forge, and NeoForge jar into dist/ with SHA-256 checksums."
@@ -39,8 +85,7 @@ gradle.projectsEvaluated {
     }
     // Fabric ships jar on 26.x and remapJar on the older, intermediary nodes.
     // Forge and NeoForge ship their own jar tasks.
-    val jars = rootProject.subprojects.mapNotNull { project ->
-        if (!project.path.matches(Regex(":(?:forge:|neoforge:)?\\d+\\.\\d+(?:\\.\\d+)?"))) return@mapNotNull null
+    val jars = targetProjects.mapNotNull { project ->
         project.tasks.findByName("remapJar") ?: project.tasks.findByName("jar")
     }.distinctBy { it.project.path }.toList()
     fun archiveFile(task: org.gradle.api.Task): java.io.File {

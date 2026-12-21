@@ -6,53 +6,84 @@ set -u
 cd "$(dirname "$0")/.."
 ROOT="$(pwd)"
 export PATH="${HOME}/.local/bin:${PATH}"
-export JAVA_HOME="${JAVA_HOME_GAME:-/usr/lib/jvm/java-21-openjdk-amd64}"
-export PATH="${JAVA_HOME}/bin:${PATH}"
 
 DIST="${ROOT}/dist"
 MAIN="${ROOT}/build/prod-smoke/main"
 SHOTS="${ROOT}/docs/prod-smoke"
 REPORT="${ROOT}/docs/PROD-SMOKE.md"
+MATRIX="${SMOKE_MATRIX:-${ROOT}/build/prod-smoke/matrix.tsv}"
 mkdir -p "${MAIN}" "${SHOTS}" "${ROOT}/build/prod-smoke/runs"
 
-if ! command -v portablemc >/dev/null 2>&1; then
-  python3 -m pip install --user portablemc
+resolve_java_bin() {
+  local major="$1"
+  local env_name="JAVA_HOME_${major}"
+  local explicit="${!env_name:-}"
+  if [[ -n "${explicit}" ]]; then
+    if [[ -x "${explicit}/bin/java" ]]; then
+      echo "${explicit}/bin/java"
+      return 0
+    fi
+    echo "error: ${env_name} is set to '${explicit}', but ${explicit}/bin/java is missing or not executable" >&2
+    return 1
+  fi
+  local candidates=()
+  if [[ "${major}" == "21" ]]; then
+    [[ -n "${JAVA_HOME_GAME:-}" ]] && candidates+=("${JAVA_HOME_GAME}")
+    candidates+=("/usr/lib/jvm/java-21-openjdk-amd64" "/usr/lib/jvm/temurin-21-jdk-amd64")
+  elif [[ "${major}" == "25" ]]; then
+    candidates+=("/opt/jdk25" "/usr/lib/jvm/java-25-openjdk-amd64" "/usr/lib/jvm/temurin-25-jdk-amd64")
+  fi
+  local gradle_jdks="${GRADLE_USER_HOME:-${HOME}/.gradle}/jdks"
+  if [[ -d "${gradle_jdks}" ]]; then
+    local jdk_dir
+    for jdk_dir in "${gradle_jdks}"/*; do
+      [[ -x "${jdk_dir}/bin/java" ]] && candidates+=("${jdk_dir}")
+    done
+  fi
+  local home ver_major
+  for home in "${candidates[@]}"; do
+    [[ -x "${home}/bin/java" ]] || continue
+    ver_major="$("${home}/bin/java" -version 2>&1 | sed -n 's/.*version "\([0-9][0-9]*\).*/\1/p' | head -1)"
+    if [[ "${ver_major}" == "${major}" ]]; then
+      echo "${home}/bin/java"
+      return 0
+    fi
+  done
+  echo "error: Java ${major} runtime not found; set ${env_name} to a Java ${major} home" >&2
+  return 1
+}
+
+if [[ -z "${SMOKE_MATRIX:-}" ]]; then
+  gradle_java_home="${JAVA_HOME:-}"
+  if gradle_java_25="$(resolve_java_bin 25 2>/dev/null)"; then
+    gradle_java_home="$(dirname "$(dirname "${gradle_java_25}")")"
+  fi
+  if ! JAVA_HOME="${gradle_java_home}" ./gradlew --no-daemon -q exportSmokeMatrix -PsmokeMatrixOut="${MATRIX}" >/dev/null; then
+    echo "error: failed to export smoke matrix from Gradle" >&2
+    exit 1
+  fi
+fi
+if [[ ! -s "${MATRIX}" ]]; then
+  echo "error: smoke matrix file is missing or empty: ${MATRIX}" >&2
+  exit 1
 fi
 
-# Loader versions this tree builds against. fabric:<mc>:<loader>, forge::<full>, neoforge::<full>.
-installer_for() {
-  local loader="$1" mc="$2"
-  case "${loader}:${mc}" in
-    fabric:*) echo "fabric:${mc}:0.19.5" ;;
-    forge:1.20.1) echo "forge::1.20.1-47.4.29" ;;
-    forge:1.21.1) echo "forge::1.21.1-52.1.20" ;;
-    forge:1.21.4) echo "forge::1.21.4-54.1.22" ;;
-    forge:1.21.8) echo "forge::1.21.8-58.1.26" ;;
-    forge:1.21.11) echo "forge::1.21.11-61.2.4" ;;
-    neoforge:1.21.1) echo "neoforge::21.1.265" ;;
-    neoforge:1.21.4) echo "neoforge::21.4.161" ;;
-    neoforge:1.21.8) echo "neoforge::21.8.57" ;;
-    neoforge:1.21.11) echo "neoforge::21.11.48" ;;
-    *) echo "" ;;
-  esac
-}
-
-# Exact Fabric API builds this tree compiles against. Newer matching builds are a fallback.
-preferred_api() {
-  case "$1" in
-    1.20.1) echo "0.92.12+1.20.1" ;;
-    1.21.1) echo "0.116.17+1.21.1" ;;
-    1.21.4) echo "0.119.4+1.21.4" ;;
-    1.21.8) echo "0.136.1+1.21.8" ;;
-    1.21.11) echo "0.141.6+1.21.11" ;;
-    *) echo "" ;;
-  esac
-}
+declare -A MATRIX_JAVA=()
+declare -A MATRIX_INSTALLER=()
+declare -A MATRIX_FABRIC_API=()
+declare -A MATRIX_UNOBFUSCATED=()
+while IFS=$'\t' read -r m_loader m_mc m_java m_installer m_fabric_api m_unobfuscated; do
+  [[ -z "${m_loader}" || "${m_loader}" == "loader" || "${m_loader}" == \#* ]] && continue
+  m_id="${m_loader}-${m_mc}"
+  MATRIX_JAVA["${m_id}"]="${m_java}"
+  MATRIX_INSTALLER["${m_id}"]="${m_installer}"
+  MATRIX_FABRIC_API["${m_id}"]="${m_fabric_api}"
+  MATRIX_UNOBFUSCATED["${m_id}"]="${m_unobfuscated}"
+done < "${MATRIX}"
 
 fetch_fabric_api() {
-  local mc="$1" dest="$2"
-  local query preferred
-  preferred="$(preferred_api "${mc}")"
+  local mc="$1" preferred="$2" dest="$3"
+  local query
   query="$(python3 -c 'import urllib.parse,sys; print(urllib.parse.quote(sys.argv[1]))' "[\"${mc}\"]")"
   local body
   body="$(curl -fsSL -A "QuarkOS-Capes/1.0.0 (prod-smoke)" \
@@ -100,7 +131,7 @@ write_report() {
   {
     echo "# Production smoke"
     echo
-    echo "Each \`dist/\` jar was launched with [portablemc](https://github.com/mindstorm38/portablemc) and the real Fabric, Forge, or NeoForge installer. Fabric API was downloaded from Modrinth. Forge and NeoForge have no extra required mod; Cloth Config is inside the jars that need it. The client loads a flat creative world, wears the bundled cloak, and saves a third-person shot. Nothing is published."
+    echo "Each \`dist/\` jar was launched with [portablemc](https://github.com/mindstorm38/portablemc) and the real Fabric, Forge, or NeoForge installer (Java 21 for 1.20.1–1.21.11; Java 25 for Fabric 26.3). Fabric API was downloaded from Modrinth. Forge and NeoForge have no extra required mod; Cloth Config is inside the jars that need it. The client loads a flat creative world, wears the bundled cloak, and saves a third-person shot. Nothing is published."
     echo
     echo "| Result | Loader | Minecraft | Installer | Modrinth deps | Screenshot |"
     echo "| --- | --- | --- | --- | --- | --- |"
@@ -136,6 +167,28 @@ if [[ ${#jars[@]} -eq 0 ]]; then
   exit 1
 fi
 
+for jar in "${jars[@]}"; do
+  base="$(basename "${jar}")"
+  rest="${base#quarkos-capes-}"
+  rest="${rest%.jar}"
+  coord="${rest#*+}"
+  loader="${coord%%-*}"
+  mc="${coord#*-}"
+  id="${loader}-${mc}"
+  if [[ -z "${MATRIX_INSTALLER[${id}]+x}" ]]; then
+    echo "error: no smoke matrix entry for dist jar '${base}' (target '${id}')" >&2
+    exit 1
+  fi
+  if ! resolve_java_bin "${MATRIX_JAVA[${id}]}" >/dev/null; then
+    echo "error: missing required Java ${MATRIX_JAVA[${id}]} runtime for '${id}'" >&2
+    exit 1
+  fi
+done
+
+if ! command -v portablemc >/dev/null 2>&1; then
+  python3 -m pip install --user portablemc
+fi
+
 failures=0
 if [[ $# -gt 0 && -s "${rows}" ]]; then
   kept="${rows}.kept"
@@ -168,7 +221,11 @@ for jar in "${jars[@]}"; do
   loader="${coord%%-*}"
   mc="${coord#*-}"
   id="${loader}-${mc}"
-  installer="$(installer_for "${loader}" "${mc}")"
+  java_major="${MATRIX_JAVA[${id}]}"
+  installer="${MATRIX_INSTALLER[${id}]}"
+  fabric_api="${MATRIX_FABRIC_API[${id}]}"
+  unobfuscated="${MATRIX_UNOBFUSCATED[${id}]}"
+  java_bin="$(resolve_java_bin "${java_major}")"
   run="${ROOT}/build/prod-smoke/runs/${id}"
   rm -rf "${run}"
   mkdir -p "${run}/mods" "${run}/logs"
@@ -180,7 +237,9 @@ for jar in "${jars[@]}"; do
   if [[ -z "${installer}" ]]; then
     reason="no installer mapping"
   elif [[ "${loader}" == "fabric" ]]; then
-    if api_version="$(fetch_fabric_api "${mc}" "${run}/mods/fabric-api.jar")"; then
+    if [[ -z "${fabric_api}" || "${fabric_api}" == "-" ]]; then
+      reason="missing deps.fabric_api in smoke matrix"
+    elif api_version="$(fetch_fabric_api "${mc}" "${fabric_api}" "${run}/mods/fabric-api.jar")"; then
       deps="fabric-api ${api_version}"
     else
       reason="Modrinth fabric-api download failed"
@@ -190,14 +249,18 @@ for jar in "${jars[@]}"; do
   rm -f "${png}" "${png}.trace"
   log="${run}/client.log"
   if [[ -z "${reason}" ]]; then
+    gl_env=()
+    if [[ "${unobfuscated}" != "true" ]]; then
+      gl_env=(env LIBGL_ALWAYS_SOFTWARE=1 MESA_GL_VERSION_OVERRIDE=3.3)
+    fi
     set +e
     xvfb-run -a --server-args="-screen 0 1280x720x24" \
-      env LIBGL_ALWAYS_SOFTWARE=1 MESA_GL_VERSION_OVERRIDE=3.3 \
+      ${gl_env[@]+"${gl_env[@]}"} \
       timeout 1200 portablemc \
         --main-dir "${MAIN}" \
         start "${installer}" \
         --mc-dir "${run}" \
-        --jvm "${JAVA_HOME}/bin/java" \
+        --jvm "${java_bin}" \
         --username CapeSmoke \
         --resolution 1280x720 \
         --disable-chat \

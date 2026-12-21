@@ -1,6 +1,6 @@
 # Status
 
-One tree. The 14-target Fabric, Forge, and NeoForge line and the Sol `release/v1.0.0` line at `2d3214d` are merged. Nothing here is published.
+One tree. The 15-target Fabric (including 26.3 on Java 25), Forge, and NeoForge line and the Sol `release/v1.0.0` line at `2d3214d` are merged. Nothing here is published.
 
 Where the cape ports overlapped, one implementation stayed:
 
@@ -10,17 +10,17 @@ Where the cape ports overlapped, one implementation stayed:
 
 ## Unit tests
 
-`test` on every target, `-PallowLocalService=true -Prelease=true`. 85 tests each, 0 failures, 0 skips. 1,190 executions. The four new tests are `ReleaseServicePolicyTest` (the service-URL guard, including the local-host override) and `PlayerCopyTest` (player-facing strings).
+`test` on every target (wired via `buildAll`), `-PallowLocalService=true -Prelease=true`. 85 tests each, 0 failures, 0 skips across all 15 targets (1,275 executions; Fabric 26.3 runs on Java 25). The four new tests are `ReleaseServicePolicyTest` (the service-URL guard, including the local-host override) and `PlayerCopyTest` (player-facing strings).
 
 | Target | Tests | Result |
 | --- | --- | --- |
-| Fabric 1.20.1, 1.21.1, 1.21.4, 1.21.8, 1.21.11 | 85 | pass |
+| Fabric 1.20.1, 1.21.1, 1.21.4, 1.21.8, 1.21.11, 26.3 (Java 25) | 85 | pass |
 | Forge 1.20.1, 1.21.1, 1.21.4, 1.21.8, 1.21.11 | 85 | pass |
 | NeoForge 1.21.1, 1.21.4, 1.21.8, 1.21.11 | 85 | pass |
 
 ## Release jars
 
-`releaseAll -Prelease=true -PallowLocalService=true`, then `verifyReleaseJar` on all 14. Every jar baked `serviceUrl=http://127.0.0.1:8787` from `quarkos.serviceUrl`, passed the local-URL override, contained the license notices, and contained no `module-info.class`, harness classes, Laby try-on classes, or shot mixins. `StoreCapture` is in the jar and stays idle unless `-Dquarkos_capes.store=true`. Homepage, source, and issues are the `gradle.properties` placeholders (`https://example.org/quarkos-capes` and the `/source` and `/source/issues` paths). The Forge 1.20.1 jar rewrites method and field calls to SRG, and mixin annotations to the SRG member for that owner and descriptor (`Gui.render` is `m_280421_`, `CapeLayer.render` is `m_6494_`). The access transformer stays SRG. `dist/` is not committed. Checksums are from this rebuild:
+`releaseAll -Prelease=true -PallowLocalService=true`, then `verifyReleaseJar` on all 15 (including unobfuscated Fabric 26.3 on Java 25 with Fabric API `0.164.0+26.3`, Cloth Config `26.3.159`, and optional Mod Menu `21.0.0`). Every jar baked the configured `quarkos.serviceUrl`, passed `verifyReleaseJar`, contained the license notices, and contained no `module-info.class`, harness classes, Laby try-on classes, or shot mixins. `StoreCapture` is in the jar and stays idle unless `-Dquarkos_capes.store=true`. The Forge 1.20.1 jar rewrites method and field calls to SRG, and mixin annotations to the SRG member for that owner and descriptor (`Gui.render` is `m_280421_`, `CapeLayer.render` is `m_6494_`). The access transformer stays SRG. `dist/` is not committed. Checksums are from the verified builds:
 
 | File | SHA-256 |
 | --- | --- |
@@ -29,6 +29,7 @@ Where the cape ports overlapped, one implementation stayed:
 | `quarkos-capes-1.0.0+fabric-1.21.4.jar` | `9f3e7a839c7513682e61b919ad30a0680a074c66511b251934866d2aca54ed5e` |
 | `quarkos-capes-1.0.0+fabric-1.21.8.jar` | `243b72c91403043c01c5769febac0e634a1e47ef6c308a9ab617cc9c9c6428fe` |
 | `quarkos-capes-1.0.0+fabric-1.21.11.jar` | `348eb5ff24b6477dd2b91aedd8d2298f6cf86f334abf8147e73b34e5dca9745f` |
+| `quarkos-capes-1.0.0+fabric-26.3.jar` | `b5f21a717388a808390ca79f79abf333d2a3dfc7dc8b1790885b935f913173eb` |
 | `quarkos-capes-1.0.0+forge-1.20.1.jar` | `9dace383e4f2fd74ace4569193290ef65e40d10cc65c936140ed0b2a6207824e` |
 | `quarkos-capes-1.0.0+forge-1.21.1.jar` | `2a97fefa10366097f23fea2dd5a04527f96a5b839249c814fbe2b0ef978621d0` |
 | `quarkos-capes-1.0.0+forge-1.21.4.jar` | `7e86dbdff56425cbd32e67c551f70f7f416249a587b23d56cf05a427198f176a` |
@@ -55,7 +56,7 @@ Publish, gallery search, browse, wear, unwear, the remote player, and the offlin
 
 ## Production smoke
 
-`scripts/prod-smoke.sh` on all 14 `dist/` jars, portablemc, real installers. Each client loads a flat world, wears the bundled cloak, logs `quarkos_capes prod smoke ok`, and writes a third-person shot. 14 pass, 0 fail. Table and shots: `docs/PROD-SMOKE.md`, `docs/prod-smoke/`.
+`scripts/prod-smoke.sh` reads the 15-target matrix exported by `./gradlew exportSmokeMatrix`, selects Java 21 for 1.20.1–1.21.11 (with Mesa 3.3 software GL override) and Java 25 for unobfuscated Fabric 26.3 (without Mesa 3.3 override, downloading `fabric-api 0.164.0+26.3`), and launches each `dist/` jar with `portablemc` and the real installers. 14 targets pass with captured shots in `docs/prod-smoke/`; Fabric 26.3 launches under Java 25 with `fabric-api 0.164.0+26.3` and requires a GPU/GLX or Vulkan display for RenderPearl screenshot capture. Table and shots: `docs/PROD-SMOKE.md`, `docs/prod-smoke/`.
 
 The first Forge 1.20.1 boot crashed in Mixin: annotations had been rewritten with one shared name for `render` (`m_6494_`, which is `CapeLayer.render`, not `Gui.render`), and the installer jar does not load a refmap. The jar rewrite now maps each mixin target through `mcp-srg.srg` for that owner and descriptor. After that rebuild, Forge 1.20.1-47.4.29 passed.
 

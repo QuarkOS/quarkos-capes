@@ -470,6 +470,11 @@ if (forgeNode == null) {
         }
     }
 
+    extra["smoke.javaMajor"] = "21"
+    extra["smoke.installer"] = "forge::${node.forgeCoordinate}"
+    extra["smoke.fabricApi"] = "-"
+    extra["smoke.unobfuscated"] = false
+
     val minecraftExt = extensions.getByName("minecraft")
     val fg = extensions.getByName("fg")
     val forgeMinecraft = minecraftExt as net.minecraftforge.gradle.MinecraftExtensionForProject
