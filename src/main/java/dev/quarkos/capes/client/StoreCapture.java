@@ -2,6 +2,7 @@ package dev.quarkos.capes.client;
 
 import dev.quarkos.capes.client.local.ClientSettings;
 import dev.quarkos.capes.client.local.OwnerCape;
+import dev.quarkos.capes.client.mixin.CreateWorldScreenAccess;
 import dev.quarkos.capes.client.net.SiteApi;
 import dev.quarkos.capes.client.render.CapeBook;
 import dev.quarkos.capes.client.render.CapeTextures;
@@ -579,7 +580,7 @@ public final class StoreCapture {
         McBridge.allowCommands(ui);
         ui.setName("store");
         presets.stream().filter(entry -> entry.preset().is(WorldPresets.FLAT)).findFirst().ifPresent(ui::setWorldType);
-        create.onCreate();
+        ((CreateWorldScreenAccess) create).quarkos$onCreate();
         phase = 2;
         ticks = 0;
     }

@@ -2,6 +2,7 @@ package dev.quarkos.capes.client;
 
 import dev.quarkos.capes.client.local.ClientSettings;
 import dev.quarkos.capes.client.local.OwnerCape;
+import dev.quarkos.capes.client.mixin.CreateWorldScreenAccess;
 import dev.quarkos.capes.client.render.CapeBook;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.components.Button;
@@ -149,7 +150,7 @@ public final class ProdSmoke {
         McBridge.allowCommands(ui);
         ui.setName("prod-smoke");
         presets.stream().filter(entry -> entry.preset().is(WorldPresets.FLAT)).findFirst().ifPresent(ui::setWorldType);
-        create.onCreate();
+        ((CreateWorldScreenAccess) create).quarkos$onCreate();
         state = 2;
         ticks = 0;
         played = 0;

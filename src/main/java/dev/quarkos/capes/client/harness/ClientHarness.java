@@ -4,6 +4,7 @@ import dev.quarkos.capes.client.McBridge;
 import dev.quarkos.capes.client.local.ClientSettings;
 import dev.quarkos.capes.client.local.LocalFiles;
 import dev.quarkos.capes.client.local.OwnerCape;
+import dev.quarkos.capes.client.mixin.CreateWorldScreenAccess;
 import dev.quarkos.capes.client.net.CapeHttp;
 //? if dev_catalog {
 /*import dev.quarkos.capes.client.net.LabyCatalog;
@@ -190,7 +191,7 @@ public final class ClientHarness {
         McBridge.allowCommands(ui);
         ui.setName(UiHarness.selected() ? "capes-ui" : "capes");
         presets.stream().filter(entry -> entry.preset().is(WorldPresets.FLAT)).findFirst().ifPresent(ui::setWorldType);
-        create.onCreate();
+        ((CreateWorldScreenAccess) create).quarkos$onCreate();
         state = State.WAIT_PLAYER;
         ticks = 0;
     }

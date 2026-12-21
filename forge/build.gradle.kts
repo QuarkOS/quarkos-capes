@@ -136,10 +136,6 @@ private fun rewriteForge1201MixinTargets(jar: File) {
                 val next = when {
                     entry.name.startsWith("dev/quarkos/capes/") && entry.name.endsWith(".class") ->
                         rewriteQuarkosClass(entry.name, data)
-                    entry.name == "META-INF/accesstransformer.cfg" -> String(data, Charsets.UTF_8)
-                        .replace(" onCreate()V", " m_100972_()V")
-                        .replace(" addRenderableWidget(", " m_142416_(")
-                        .toByteArray(Charsets.UTF_8)
                     else -> data
                 }
                 val copy = ZipEntry(entry.name)
@@ -474,8 +470,6 @@ if (forgeNode == null) {
     val fg = extensions.getByName("fg")
     val forgeMinecraft = minecraftExt as net.minecraftforge.gradle.MinecraftExtensionForProject
     forgeMinecraft.mappings("official", minecraftVersion)
-    val accessTransformer = rootProject.file("src/main/resources/META-INF/accesstransformer.cfg")
-    forgeMinecraft.accessTransformers.from(accessTransformer)
     val runs = (minecraftExt as groovy.lang.GroovyObject).getProperty("runs")
         as org.gradle.api.NamedDomainObjectContainer<net.minecraftforge.gradle.SlimeLauncherOptions>
     val runDir = rootProject.layout.projectDirectory.dir("run/forge/$minecraftVersion")
@@ -667,7 +661,6 @@ side = "CLIENT"
             }
         }
         exclude("fabric.mod.json")
-        exclude("**/*.accesswidener")
         exclude("META-INF/neoforge.mods.toml")
         from(forgePack)
         from(rootProject.file("LICENSE")) {
