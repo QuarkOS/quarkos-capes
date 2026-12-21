@@ -8,6 +8,7 @@ import org.objectweb.asm.Opcodes
 import org.objectweb.asm.commons.ClassRemapper
 import org.objectweb.asm.commons.Remapper
 import java.util.UUID
+import java.util.zip.GZIPInputStream
 import java.util.zip.ZipEntry
 import java.util.zip.ZipInputStream
 import java.util.zip.ZipOutputStream
@@ -36,24 +37,53 @@ private fun forge1201Load() {
     val roots = listOfNotNull(System.getenv("GRADLE_USER_HOME")?.let { File(it, sub) },
         File(System.getProperty("user.home"), ".gradle/$sub"))
     val srg = roots.filter { it.isDirectory }.flatMap { it.walkTopDown().filter { f -> f.isFile && f.name == "mcp-srg.srg" }.toList() }
-        .firstOrNull() ?: error("mcp-srg.srg not found under ${roots.joinToString()}: run :forge:1.20.1:runClient once to let ForgeGradle write it")
-    srg.forEachLine { line ->
-        when {
-            line.startsWith("MD: ") -> {
-                val parts = line.split(' ')
-                val slash = parts[1].lastIndexOf('/')
-                val srgSlash = parts[3].lastIndexOf('/')
-                val owner = parts[1].substring(0, slash)
-                val name = parts[1].substring(slash + 1)
-                forge1201Methods["$owner.$name${parts[2]}"] = parts[3].substring(srgSlash + 1)
+        .firstOrNull()
+    if (srg != null) {
+        srg.forEachLine { line ->
+            when {
+                line.startsWith("MD: ") -> {
+                    val parts = line.split(' ')
+                    val slash = parts[1].lastIndexOf('/')
+                    val srgSlash = parts[3].lastIndexOf('/')
+                    val owner = parts[1].substring(0, slash)
+                    val name = parts[1].substring(slash + 1)
+                    forge1201Methods["$owner.$name${parts[2]}"] = parts[3].substring(srgSlash + 1)
+                }
+                line.startsWith("FD: ") -> {
+                    val parts = line.split(' ')
+                    val slash = parts[1].lastIndexOf('/')
+                    val srgSlash = parts[2].lastIndexOf('/')
+                    val owner = parts[1].substring(0, slash)
+                    val name = parts[1].substring(slash + 1)
+                    forge1201Fields["$owner.$name"] = parts[2].substring(srgSlash + 1)
+                }
             }
-            line.startsWith("FD: ") -> {
-                val parts = line.split(' ')
-                val slash = parts[1].lastIndexOf('/')
-                val srgSlash = parts[2].lastIndexOf('/')
-                val owner = parts[1].substring(0, slash)
-                val name = parts[1].substring(slash + 1)
-                forge1201Fields["$owner.$name"] = parts[2].substring(srgSlash + 1)
+        }
+    } else {
+        // Fresh builds (such as CI) never invoke runClient, so slime-launcher has not written mcp-srg.srg.
+        // Mavenizer already produces the exact official -> SRG tsrg2 file during :forge:1.20.1 configuration.
+        val mavenizerDir = rootProject.file(".gradle/mavenizer/repo/net/minecraft/mappings_official")
+        val tsrgGz = if (mavenizerDir.isDirectory) {
+            mavenizerDir.walkTopDown()
+                .filter { it.isFile && it.name.startsWith("mappings_official-1.20.1-") && it.name.endsWith("-map2srg.tsrg.gz") }
+                .firstOrNull()
+        } else {
+            null
+        } ?: error("mcp-srg.srg not found under ${roots.joinToString()} and map2srg.tsrg.gz not found under $mavenizerDir")
+        GZIPInputStream(tsrgGz.inputStream()).bufferedReader(Charsets.UTF_8).use { reader ->
+            var currentOwner: String? = null
+            reader.forEachLine { line ->
+                if (line.isEmpty() || line.startsWith("tsrg2 ")) return@forEachLine
+                if (!line.startsWith("\t")) {
+                    currentOwner = line.substringBefore(' ')
+                } else if (!line.startsWith("\t\t")) {
+                    val owner = currentOwner ?: return@forEachLine
+                    val parts = line.substring(1).split(' ')
+                    when (parts.size) {
+                        2 -> forge1201Fields["$owner.${parts[0]}"] = parts[1]
+                        3 -> forge1201Methods["$owner.${parts[0]}${parts[1]}"] = parts[2]
+                    }
+                }
             }
         }
     }
