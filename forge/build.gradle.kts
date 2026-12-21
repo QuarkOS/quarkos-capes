@@ -28,39 +28,166 @@ private val forge1201Methods = HashMap<String, String>(120_000)
 private val forge1201Fields = HashMap<String, String>(80_000)
 private val forge1201Parents = HashMap<String, List<String>>(20_000)
 
+private fun gradleCacheFiles(relativePath: String): List<File> = listOfNotNull(
+    System.getenv("GRADLE_USER_HOME")?.let { File(it, relativePath) },
+    File(System.getProperty("user.home"), ".gradle/$relativePath")
+)
+
+private fun proguardTypeToJvm(typeName: String, classMap: Map<String, String>?): String {
+    var base = typeName
+    val dims = StringBuilder()
+    while (base.endsWith("[]")) {
+        dims.append('[')
+        base = base.substring(0, base.length - 2)
+    }
+    val core = when (base) {
+        "void" -> "V"
+        "boolean" -> "Z"
+        "byte" -> "B"
+        "short" -> "S"
+        "char" -> "C"
+        "int" -> "I"
+        "long" -> "J"
+        "float" -> "F"
+        "double" -> "D"
+        else -> {
+            val internal = base.replace('.', '/')
+            val mapped = classMap?.get(internal) ?: internal
+            "L$mapped;"
+        }
+    }
+    return dims.append(core).toString()
+}
+
+private fun forge1201LoadFromMavenizer(rootsDescription: String) {
+    val clientMappings = gradleCacheFiles("caches/minecraftforge/forgegradle/mavenizer/caches/minecraft_tasks/1.20.1/client_mappings.txt")
+        .firstOrNull { it.isFile }
+        ?: error("mcp-srg.srg not found under $rootsDescription and client_mappings.txt not found under GRADLE_USER_HOME or ~/.gradle")
+    val joinedTsrg = gradleCacheFiles("caches/minecraftforge/forgegradle/mavenizer/caches/mcp/de/oceanlabs/mcp/mcp_config")
+        .filter { it.isDirectory }
+        .flatMap { dir ->
+            dir.listFiles { f -> f.isDirectory && f.name.startsWith("1.20.1-") }.orEmpty().toList()
+        }
+        .map { File(it, "joined/data/mappings/joined.tsrg") }
+        .firstOrNull { it.isFile }
+        ?: error("mcp-srg.srg not found under $rootsDescription and joined.tsrg for 1.20.1 not found under GRADLE_USER_HOME or ~/.gradle")
+
+    val tsrgMethods = HashMap<String, String>(120_000)
+    val tsrgFields = HashMap<String, String>(80_000)
+    var tsrgObfClass = ""
+    joinedTsrg.forEachLine { line ->
+        if (line.isEmpty() || line.startsWith("tsrg2 ")) return@forEachLine
+        if (!line.startsWith("\t")) {
+            tsrgObfClass = line.substringBefore(' ')
+        } else if (!line.startsWith("\t\t")) {
+            val parts = line.substring(1).split(' ')
+            if (parts.size >= 3 && parts[1].startsWith("(")) {
+                tsrgMethods["$tsrgObfClass.${parts[0]}${parts[1]}"] = parts[2]
+            } else if (parts.size >= 2) {
+                tsrgFields["$tsrgObfClass.${parts[0]}"] = parts[1]
+            }
+        }
+    }
+
+    val officialToObf = HashMap<String, String>(20_000)
+    clientMappings.forEachLine { line ->
+        if (line.isEmpty() || line.startsWith("#") || line.startsWith(" ")) return@forEachLine
+        val arrow = line.indexOf(" -> ")
+        if (arrow > 0 && line.endsWith(":")) {
+            val official = line.substring(0, arrow).replace('.', '/')
+            val obf = line.substring(arrow + 4, line.length - 1).replace('.', '/')
+            officialToObf[official] = obf
+        }
+    }
+
+    var currentOfficial = ""
+    var currentObf = ""
+    clientMappings.forEachLine { line ->
+        if (line.isEmpty() || line.startsWith("#")) return@forEachLine
+        if (!line.startsWith(" ")) {
+            val arrow = line.indexOf(" -> ")
+            if (arrow > 0 && line.endsWith(":")) {
+                currentOfficial = line.substring(0, arrow).replace('.', '/')
+                currentObf = line.substring(arrow + 4, line.length - 1).replace('.', '/')
+            }
+            return@forEachLine
+        }
+        val trimmed = line.trim()
+        val arrow = trimmed.indexOf(" -> ")
+        if (arrow <= 0) return@forEachLine
+        val left = trimmed.substring(0, arrow)
+        val obfName = trimmed.substring(arrow + 4)
+        val paren = left.indexOf('(')
+        if (paren > 0) {
+            // Optional leading "startLine:endLine:" prefix
+            val firstSpace = left.indexOf(' ')
+            if (firstSpace <= 0) return@forEachLine
+            val rawRet = left.substring(0, firstSpace)
+            val colon = rawRet.lastIndexOf(':')
+            val retType = if (colon >= 0) rawRet.substring(colon + 1) else rawRet
+            val methodName = left.substring(firstSpace + 1, paren)
+            val closeParen = left.indexOf(')', paren)
+            if (closeParen < 0) return@forEachLine
+            val paramsStr = left.substring(paren + 1, closeParen)
+            val officialDesc = StringBuilder("(")
+            val obfDesc = StringBuilder("(")
+            if (paramsStr.isNotEmpty()) {
+                for (param in paramsStr.split(',')) {
+                    officialDesc.append(proguardTypeToJvm(param, null))
+                    obfDesc.append(proguardTypeToJvm(param, officialToObf))
+                }
+            }
+            officialDesc.append(')').append(proguardTypeToJvm(retType, null))
+            obfDesc.append(')').append(proguardTypeToJvm(retType, officialToObf))
+            tsrgMethods["$currentObf.$obfName$obfDesc"]?.let { srg ->
+                forge1201Methods["$currentOfficial.$methodName$officialDesc"] = srg
+            }
+        } else {
+            val fieldName = left.substringAfterLast(' ')
+            tsrgFields["$currentObf.$obfName"]?.let { srg ->
+                forge1201Fields["$currentOfficial.$fieldName"] = srg
+            }
+        }
+    }
+}
+
 private fun forge1201Load() {
     if (forge1201Parents.isNotEmpty()) return
     // ForgeGradle's slime launcher writes this when a Forge 1.20.1 run is prepared. Look in the
     // configured GRADLE_USER_HOME first (Quark uses D:\dev\capes-gradle-home), then ~/.gradle.
     val sub = "caches/minecraftforge/forgegradle/slime-launcher/cache/net/minecraftforge/forge/1.20.1-47.4.29/mappings/srgs"
-    val roots = listOfNotNull(System.getenv("GRADLE_USER_HOME")?.let { File(it, sub) },
-        File(System.getProperty("user.home"), ".gradle/$sub"))
+    val roots = gradleCacheFiles(sub)
     val srg = roots.filter { it.isDirectory }.flatMap { it.walkTopDown().filter { f -> f.isFile && f.name == "mcp-srg.srg" }.toList() }
-        .firstOrNull() ?: error("mcp-srg.srg not found under ${roots.joinToString()}: run :forge:1.20.1:runClient once to let ForgeGradle write it")
-    srg.forEachLine { line ->
-        when {
-            line.startsWith("MD: ") -> {
-                val parts = line.split(' ')
-                val slash = parts[1].lastIndexOf('/')
-                val srgSlash = parts[3].lastIndexOf('/')
-                val owner = parts[1].substring(0, slash)
-                val name = parts[1].substring(slash + 1)
-                forge1201Methods["$owner.$name${parts[2]}"] = parts[3].substring(srgSlash + 1)
-            }
-            line.startsWith("FD: ") -> {
-                val parts = line.split(' ')
-                val slash = parts[1].lastIndexOf('/')
-                val srgSlash = parts[2].lastIndexOf('/')
-                val owner = parts[1].substring(0, slash)
-                val name = parts[1].substring(slash + 1)
-                forge1201Fields["$owner.$name"] = parts[2].substring(srgSlash + 1)
+        .firstOrNull()
+    if (srg != null) {
+        srg.forEachLine { line ->
+            when {
+                line.startsWith("MD: ") -> {
+                    val parts = line.split(' ')
+                    val slash = parts[1].lastIndexOf('/')
+                    val srgSlash = parts[3].lastIndexOf('/')
+                    val owner = parts[1].substring(0, slash)
+                    val name = parts[1].substring(slash + 1)
+                    forge1201Methods["$owner.$name${parts[2]}"] = parts[3].substring(srgSlash + 1)
+                }
+                line.startsWith("FD: ") -> {
+                    val parts = line.split(' ')
+                    val slash = parts[1].lastIndexOf('/')
+                    val srgSlash = parts[2].lastIndexOf('/')
+                    val owner = parts[1].substring(0, slash)
+                    val name = parts[1].substring(slash + 1)
+                    forge1201Fields["$owner.$name"] = parts[2].substring(srgSlash + 1)
+                }
             }
         }
+    } else {
+        // CI and fresh checkouts do not run :forge:1.20.1:runClient, so compose official -> SRG
+        // directly from the Mojang ProGuard mappings and MCPConfig TSRG2 cached by mavenizer.
+        forge1201LoadFromMavenizer(roots.joinToString())
     }
     // Same lookup order as mcp-srg.srg: GRADLE_USER_HOME first, then ~/.gradle.
     val recompiled = "caches/minecraftforge/forgegradle/mavenizer/caches/forge/net/minecraftforge/forge/1.20.1-47.4.29/official/1.20.1/recompiled.jar"
-    val named = listOfNotNull(System.getenv("GRADLE_USER_HOME")?.let { File(it, recompiled) },
-        File(System.getProperty("user.home"), ".gradle/$recompiled")).firstOrNull { it.isFile }
+    val named = gradleCacheFiles(recompiled).firstOrNull { it.isFile }
         ?: error("recompiled.jar for Forge 1.20.1 not found under GRADLE_USER_HOME or ~/.gradle")
     ZipInputStream(named.inputStream()).use { zip ->
         var entry = zip.nextEntry
