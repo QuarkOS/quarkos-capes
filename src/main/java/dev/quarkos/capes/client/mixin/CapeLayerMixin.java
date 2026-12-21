@@ -147,7 +147,8 @@ public class CapeLayerMixin {
                 state.capeFlap = CapeDraw.boundedFlap(state.capeLean, state.capeFlap, state.capeLean2, state.isFallFlying);
             }
             Identifier cape = choice.texture();
-            state.skin = new PlayerSkin(state.skin.texture(), state.skin.textureUrl(), cape, state.skin.elytraTexture(), state.skin.model(), state.skin.secure());
+            state.skin = CapeBook.CAPE_SKINS.get(id, state.skin, cape,
+                    (base, texture) -> new PlayerSkin(base.texture(), base.textureUrl(), texture, base.elytraTexture(), base.model(), base.secure()));
             return;
         }
         int bright = preview ? 15728880 : light;
@@ -205,13 +206,8 @@ public class CapeLayerMixin {
                 state.capeFlap = CapeDraw.boundedFlap(state.capeLean, state.capeFlap, state.capeLean2, state.isFallFlying);
             }
             Identifier cape = choice.texture();
-            state.skin = new PlayerSkin(
-                    state.skin.body(),
-                    new ClientAsset.ResourceTexture(cape, cape),
-                    state.skin.elytra(),
-                    state.skin.model(),
-                    state.skin.secure()
-            );
+            state.skin = CapeBook.CAPE_SKINS.get(id, state.skin, cape,
+                    (base, texture) -> new PlayerSkin(base.body(), new ClientAsset.ResourceTexture(texture, texture), base.elytra(), base.model(), base.secure()));
             return;
         }
         pose.pushPose();

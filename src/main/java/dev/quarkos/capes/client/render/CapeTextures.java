@@ -113,13 +113,18 @@ public final class CapeTextures {
     }
 
     public static void clear(String key) {
-        CapeBook.ELYTRA_SKINS.clear();
         com.mojang.blaze3d.systems.RenderSystem.assertOnRenderThread();
         Image old = IMAGES.remove(key);
         Identifier[] frames = BOX_FRAMES.remove(key);
         if (frames != null) {
-            for (Identifier id : frames) release(id);
-        } else if (old != null) release(old.id());
+            for (Identifier id : frames) {
+                CapeBook.invalidateTexture(id);
+                release(id);
+            }
+        } else if (old != null) {
+            CapeBook.invalidateTexture(old.id());
+            release(old.id());
+        }
     }
 
     private static void release(Identifier id) {
