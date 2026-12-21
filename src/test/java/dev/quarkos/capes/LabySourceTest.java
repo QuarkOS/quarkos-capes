@@ -8,14 +8,22 @@ import javax.imageio.ImageIO;
 import java.awt.image.BufferedImage;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.attribute.FileTime;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 import java.util.concurrent.atomic.AtomicInteger;
 
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -200,6 +208,255 @@ class LabySourceTest {
                 + "{\"image_hash\":\"bbbbbbbbbbbbbbbb\",\"active\":true}]}";
         assertEquals("bbbbbbbbbbbbbbbb", LabySource.activeHash(json, "CAPE"));
         assertNull(LabySource.activeHash(json, "CLOAK"));
+    }
+
+    @Test
+    void concurrentWritesDoNotRaceOrLeaveTempFiles() throws Exception {
+        LabySource.resetRates();
+        Path cache = Files.createTempDirectory("laby-concurrent");
+        Path labyRoot = cache.resolve("labymod");
+        String hash = "0123456789abcdef0123456789abcdef";
+        byte[] atlasPng = solid(64, 32, 0xFF336699);
+        byte[] directPng = solid(64, 32, 0xFF996633);
+
+        int threads = 8;
+        ExecutorService pool = Executors.newFixedThreadPool(threads);
+        try {
+            CountDownLatch ready = new CountDownLatch(threads);
+            CountDownLatch start = new CountDownLatch(1);
+            List<Future<byte[]>> futures = new ArrayList<>();
+            for (int i = 0; i < threads; i++) {
+                boolean callWorn = (i % 2 == 0);
+                futures.add(pool.submit(() -> {
+                    ready.countDown();
+                    start.await();
+                    if (callWorn) {
+                        return LabySource.worn(true, ID, cache, url -> {
+                            if (url.equals(LabySource.EQUIPPED + ID)) {
+                                return new LabySource.Hit(200, directPng, "image/png", 100, 99, 0);
+                            }
+                            throw new AssertionError(url);
+                        });
+                    }
+                    return LabySource.texture(hash, labyRoot, url -> {
+                        if (url.equals(LabySource.TEXTURE_FILE + hash + ".png")) {
+                            return new LabySource.Hit(200, atlasPng, "image/png", 100, 99, 0);
+                        }
+                        throw new AssertionError(url);
+                    });
+                }));
+            }
+            ready.await();
+            start.countDown();
+            for (int i = 0; i < threads; i++) {
+                byte[] out = futures.get(i).get();
+                assertNotNull(out);
+                assertArrayEquals((i % 2 == 0) ? directPng : atlasPng, out);
+            }
+        } finally {
+            pool.shutdownNow();
+        }
+
+        try (var stream = Files.walk(labyRoot)) {
+            List<Path> temps = stream
+                    .filter(Files::isRegularFile)
+                    .filter(p -> {
+                        String name = p.getFileName().toString();
+                        return name.endsWith(".tmp") || name.endsWith(".part");
+                    })
+                    .toList();
+            assertEquals(List.of(), temps);
+        }
+    }
+
+    @Test
+    void hashPointerDeduplicatesWornAndRefetchesWhenAtlasEvicted() throws Exception {
+        LabySource.resetRates();
+        Path cache = Files.createTempDirectory("laby-dedup");
+        Path labyRoot = cache.resolve("labymod");
+        String hash = "a0c8e54d8f03aaa9f1ba58190b75ef4a";
+        byte[] banner = solid(64, 32, 0xFF112233);
+        String json = "{\"CLOAK\":[{\"image_hash\":\"" + hash + "\",\"active\":true}]}";
+        AtomicInteger textureFetches = new AtomicInteger();
+
+        LabySource.Get http = url -> {
+            if (url.equals(LabySource.EQUIPPED + ID)) {
+                return new LabySource.Hit(404, new byte[0], "text/plain", 100, 99, 0);
+            }
+            if (url.equals(LabySource.TEXTURES + ID + "/textures")) {
+                return new LabySource.Hit(200, json.getBytes(StandardCharsets.UTF_8), "application/json", 100, 99, 0);
+            }
+            if (url.equals(LabySource.TEXTURE_FILE + hash + ".png")) {
+                textureFetches.incrementAndGet();
+                return new LabySource.Hit(200, banner, "image/png", 100, 98, 0);
+            }
+            throw new AssertionError(url);
+        };
+
+        byte[] first = LabySource.worn(true, ID, cache, http);
+        assertArrayEquals(banner, first);
+        assertEquals(1, textureFetches.get());
+
+        Path wornPng = labyRoot.resolve("worn").resolve(ID + ".png");
+        Path wornHash = labyRoot.resolve("worn").resolve(ID + ".hash");
+        Path atlasPng = labyRoot.resolve("atlas").resolve(hash + ".png");
+        assertFalse(Files.exists(wornPng));
+        assertTrue(Files.isRegularFile(wornHash));
+        assertTrue(Files.isRegularFile(atlasPng));
+        assertEquals(hash, Files.readString(wornHash, StandardCharsets.UTF_8).trim());
+
+        byte[] cached = LabySource.worn(true, ID, cache, url -> {
+            throw new AssertionError("expected cache hit, got: " + url);
+        });
+        assertArrayEquals(banner, cached);
+
+        // Simulate LRU pruning evicting atlas/<hash>.png while worn/<uuid>.hash remains.
+        Files.delete(atlasPng);
+        byte[] refetched = LabySource.worn(true, ID, cache, http);
+        assertArrayEquals(banner, refetched);
+        assertEquals(2, textureFetches.get());
+        assertTrue(Files.isRegularFile(atlasPng));
+        assertTrue(Files.isRegularFile(wornHash));
+        assertFalse(Files.exists(wornPng));
+    }
+
+    @Test
+    void wornTtlExpiryRefreshesAndCleansStaleSiblings() throws Exception {
+        LabySource.resetRates();
+        Path cache = Files.createTempDirectory("laby-ttl");
+        Path labyRoot = cache.resolve("labymod");
+        Path wornPng = labyRoot.resolve("worn").resolve(ID + ".png");
+        Path wornHash = labyRoot.resolve("worn").resolve(ID + ".hash");
+        String hash = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+        byte[] directV1 = solid(64, 32, 0xFF445566);
+        byte[] hashedV2 = solid(64, 32, 0xFF778899);
+        byte[] directV3 = solid(64, 32, 0xFF11AA22);
+        String json = "{\"CAPE\":[{\"image_hash\":\"" + hash + "\",\"active\":true}]}";
+
+        // 1. Direct equipped PNG cached as worn/<uuid>.png
+        byte[] v1 = LabySource.worn(true, ID, cache, url -> {
+            if (url.equals(LabySource.EQUIPPED + ID)) {
+                return new LabySource.Hit(200, directV1, "image/png", 100, 99, 0);
+            }
+            throw new AssertionError(url);
+        });
+        assertArrayEquals(directV1, v1);
+        assertTrue(Files.isRegularFile(wornPng));
+        assertFalse(Files.exists(wornHash));
+
+        // 2. Expire worn/<uuid>.png and switch to hash-backed cape; stale .png must be removed.
+        FileTime expired = FileTime.fromMillis(System.currentTimeMillis() - LabySource.WORN_TTL_MS - 5_000L);
+        Files.setLastModifiedTime(wornPng, expired);
+        byte[] v2 = LabySource.worn(true, ID, cache, url -> {
+            if (url.equals(LabySource.EQUIPPED + ID)) {
+                return new LabySource.Hit(404, new byte[0], "text/plain", 100, 99, 0);
+            }
+            if (url.equals(LabySource.TEXTURES + ID + "/textures")) {
+                return new LabySource.Hit(200, json.getBytes(StandardCharsets.UTF_8), "application/json", 100, 99, 0);
+            }
+            if (url.equals(LabySource.TEXTURE_FILE + hash + ".png")) {
+                return new LabySource.Hit(200, hashedV2, "image/png", 100, 99, 0);
+            }
+            throw new AssertionError(url);
+        });
+        assertArrayEquals(hashedV2, v2);
+        assertFalse(Files.exists(wornPng));
+        assertTrue(Files.isRegularFile(wornHash));
+
+        // 3. Expire worn/<uuid>.hash and switch back to direct PNG; stale .hash must be removed.
+        Files.setLastModifiedTime(wornHash, expired);
+        byte[] v3 = LabySource.worn(true, ID, cache, url -> {
+            if (url.equals(LabySource.EQUIPPED + ID)) {
+                return new LabySource.Hit(200, directV3, "image/png", 100, 99, 0);
+            }
+            throw new AssertionError(url);
+        });
+        assertArrayEquals(directV3, v3);
+        assertTrue(Files.isRegularFile(wornPng));
+        assertFalse(Files.exists(wornHash));
+    }
+
+    @Test
+    void expiredAndCorruptMissFilesAreDeletedOnLookup() throws Exception {
+        LabySource.resetRates();
+        Path cache = Files.createTempDirectory("laby-miss");
+        Path miss = cache.resolve("labymod").resolve("miss").resolve(ID.toString());
+        Files.createDirectories(miss.getParent());
+        byte[] direct = solid(64, 32, 0xFF224466);
+
+        // Expired miss marker is removed and request proceeds.
+        long expiredAt = System.currentTimeMillis() - LabySource.MISS_TTL_MS - 5_000L;
+        Files.writeString(miss, Long.toString(expiredAt), StandardCharsets.UTF_8);
+        byte[] afterExpired = LabySource.worn(true, ID, cache, url -> {
+            if (url.equals(LabySource.EQUIPPED + ID)) {
+                return new LabySource.Hit(200, direct, "image/png", 100, 99, 0);
+            }
+            throw new AssertionError(url);
+        });
+        assertArrayEquals(direct, afterExpired);
+        assertFalse(Files.exists(miss));
+
+        // Corrupt miss marker is removed and request proceeds.
+        Files.deleteIfExists(cache.resolve("labymod").resolve("worn").resolve(ID + ".png"));
+        Files.writeString(miss, "not-a-timestamp", StandardCharsets.UTF_8);
+        byte[] afterCorrupt = LabySource.worn(true, ID, cache, url -> {
+            if (url.equals(LabySource.EQUIPPED + ID)) {
+                return new LabySource.Hit(200, direct, "image/png", 100, 99, 0);
+            }
+            throw new AssertionError(url);
+        });
+        assertArrayEquals(direct, afterCorrupt);
+        assertFalse(Files.exists(miss));
+    }
+
+    @Test
+    void lruPruningRefreshesHitMtimeAndEnforcesFileAndByteCaps() throws Exception {
+        LabySource.resetRates();
+        Path cache = Files.createTempDirectory("laby-lru");
+        Path labyRoot = cache.resolve("labymod");
+        String h1 = "11111111111111111111111111111111";
+        String h2 = "22222222222222222222222222222222";
+        String h3 = "33333333333333333333333333333333";
+        byte[] p1 = solid(64, 32, 0xFF101010);
+        byte[] p2 = solid(64, 32, 0xFF202020);
+        byte[] p3 = solid(64, 32, 0xFF303030);
+
+        LabySource.Get http = url -> {
+            if (url.endsWith(h1 + ".png")) return new LabySource.Hit(200, p1, "image/png", 100, 99, 0);
+            if (url.endsWith(h2 + ".png")) return new LabySource.Hit(200, p2, "image/png", 100, 99, 0);
+            if (url.endsWith(h3 + ".png")) return new LabySource.Hit(200, p3, "image/png", 100, 99, 0);
+            throw new AssertionError(url);
+        };
+        assertNotNull(LabySource.texture(h1, labyRoot, http));
+        assertNotNull(LabySource.texture(h2, labyRoot, http));
+        assertNotNull(LabySource.texture(h3, labyRoot, http));
+
+        Path f1 = labyRoot.resolve("atlas").resolve(h1 + ".png");
+        Path f2 = labyRoot.resolve("atlas").resolve(h2 + ".png");
+        Path f3 = labyRoot.resolve("atlas").resolve(h3 + ".png");
+        long now = System.currentTimeMillis();
+        Files.setLastModifiedTime(f1, FileTime.fromMillis(now - 30_000L));
+        Files.setLastModifiedTime(f2, FileTime.fromMillis(now - 20_000L));
+        Files.setLastModifiedTime(f3, FileTime.fromMillis(now - 10_000L));
+
+        // Cache hit on f1 must touch its mtime so f2 becomes the least recently used.
+        byte[] hit = LabySource.texture(h1, labyRoot, url -> {
+            throw new AssertionError("expected cache hit");
+        });
+        assertArrayEquals(p1, hit);
+        assertTrue(Files.getLastModifiedTime(f1).toMillis() > Files.getLastModifiedTime(f3).toMillis());
+
+        // Enforce maxFiles = 2 -> f2 evicted, f1 and f3 kept.
+        LabySource.prune(labyRoot, 2, Long.MAX_VALUE);
+        assertTrue(Files.isRegularFile(f1));
+        assertFalse(Files.exists(f2));
+        assertTrue(Files.isRegularFile(f3));
+
+        // Enforce byte cap that only fits one file -> f3 evicted, f1 (newest) kept.
+        long singleSize = Files.size(f1);
+        LabySource.prune(labyRoot, 10, singleSize);
+        assertTrue(Files.isRegularFile(f1));
+        assertFalse(Files.exists(f3));
     }
 
     private static byte[] solid(int width, int height, int argb) throws Exception {

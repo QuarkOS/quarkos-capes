@@ -14,7 +14,7 @@ import java.util.Arrays;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 
-/** Memory-only textures. Nothing from a provider is written to disk. */
+/** Memory-only GPU textures. Provider textures uploaded here stay in memory; LabySource maintains a separate bounded disk cache. */
 public final class CapeTextures {
     public record Image(Identifier id, int width, int height, boolean vertical, int frames, boolean elytra, boolean capeBox) {
     }
