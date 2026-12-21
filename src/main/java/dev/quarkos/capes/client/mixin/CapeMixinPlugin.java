@@ -17,7 +17,9 @@ public final class CapeMixinPlugin implements IMixinConfigPlugin {
     @Override public List<String> getMixins() { return null; }
     @Override public void preApply(String target, ClassNode node, String mixin, IMixinInfo info) { }
     @Override public void postApply(String target, ClassNode node, String mixin, IMixinInfo info) {
-        if (Boolean.getBoolean("quarkos_capes.harness")) dev.quarkos.capes.client.harness.HarnessMixins.applied(mixin);
+        if (dev.quarkos.capes.DevFlags.HARNESS && Boolean.getBoolean("quarkos_capes.harness")) {
+            dev.quarkos.capes.client.harness.HarnessMixins.applied(mixin);
+        }
         if (mixin.endsWith(".CapeModelDrawMixin")) {
             boolean hooked = false;
             for (var method : node.methods) for (var instruction : method.instructions) {

@@ -22,5 +22,11 @@ https://maven.shedaniel.me/
 Cloth Config is redistributed without source modifications. Its license is also
 preserved in the nested jar. Forge 1.21.11 does not bundle Cloth Config.
 
+MixinExtras 0.5.0, by LlamaLad7
+Bundled in Forge 1.20.1 and 1.21.1 via Jar-in-Jar (io.github.llamalad7:mixinextras-forge).
+MIT License.
+License: MixinExtras-MIT.txt
+Source: https://github.com/LlamaLad7/MixinExtras
+
 Mod Menu is optional and is not bundled. Gson is supplied by Minecraft and is
 not bundled again. Build tools are not runtime dependencies.

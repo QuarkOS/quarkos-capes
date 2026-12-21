@@ -14,7 +14,6 @@ import net.minecraft.world.entity.player.PlayerModelPart;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
-import org.spongepowered.asm.mixin.injection.Redirect;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 //? if <1.21.11 {
 /*import net.minecraft.client.renderer.MultiBufferSource;
@@ -25,7 +24,11 @@ import net.minecraft.core.ClientAsset;
 import net.minecraft.world.entity.player.PlayerSkin;
 //?}
 //? if <1.21.2 {
-/*import net.minecraft.client.player.AbstractClientPlayer;
+/*import com.llamalad7.mixinextras.injector.ModifyExpressionValue;
+import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
+import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
+import com.llamalad7.mixinextras.sugar.Local;
+import net.minecraft.client.player.AbstractClientPlayer;
 *///?} else if <1.21.11 {
 /*import net.minecraft.client.renderer.entity.state.PlayerRenderState;
 import net.minecraft.client.resources.PlayerSkin;
@@ -80,35 +83,35 @@ public class CapeLayerMixin {
         CapeLayerWatch.textureOverride = null;
     }
 
-    @Redirect(method = "render", at = @At(value = "INVOKE", target = "Lcom/mojang/math/Axis;rotationDegrees(F)Lorg/joml/Quaternionf;", ordinal = 0))
-    private org.joml.Quaternionf quarkosCapePitch(com.mojang.math.Axis axis, float degrees,
-                                                 PoseStack pose, MultiBufferSource buffers, int light,
-                                                 AbstractClientPlayer player, float limbSwing, float limbSwingAmount, float partial) {
+    @WrapOperation(method = "render", at = @At(value = "INVOKE", target = "Lcom/mojang/math/Axis;rotationDegrees(F)Lorg/joml/Quaternionf;", ordinal = 0))
+    private org.joml.Quaternionf quarkosCapePitch(com.mojang.math.Axis axis, float degrees, Operation<org.joml.Quaternionf> original,
+                                                 @Local(argsOnly = true) AbstractClientPlayer player,
+                                                 @Local(argsOnly = true, ordinal = 2) float partial) {
         if (CapeLayerWatch.textureOverride != null && CapeRenderPass.guiDepth == 0 && !CapeBook.renderingPreview) {
             degrees = CapeDraw.legacyRigidPitch(player, partial);
         }
-        return axis.rotationDegrees(degrees);
+        return original.call(axis, degrees);
     }
 
-    @Redirect(method = "render", at = @At(value = "INVOKE", target = "Lnet/minecraft/client/player/AbstractClientPlayer;isModelPartShown(Lnet/minecraft/world/entity/player/PlayerModelPart;)Z"))
-    private boolean quarkosCapePart(AbstractClientPlayer player, PlayerModelPart part) {
+    @WrapOperation(method = "render", at = @At(value = "INVOKE", target = "Lnet/minecraft/client/player/AbstractClientPlayer;isModelPartShown(Lnet/minecraft/world/entity/player/PlayerModelPart;)Z"))
+    private boolean quarkosCapePart(AbstractClientPlayer player, PlayerModelPart part, Operation<Boolean> original) {
         if (part == PlayerModelPart.CAPE && CapeLayerWatch.textureOverride != null) {
             return true;
         }
-        return player.isModelPartShown(part);
+        return original.call(player, part);
     }
 
     //? if <1.21 {
-    @Redirect(method = "render", at = @At(value = "INVOKE", target = "Lnet/minecraft/client/player/AbstractClientPlayer;getCloakTextureLocation()Lnet/minecraft/resources/Identifier;"))
-    private Identifier quarkosCapeTexture(AbstractClientPlayer player) {
+    @ModifyExpressionValue(method = "render", at = @At(value = "INVOKE", target = "Lnet/minecraft/client/player/AbstractClientPlayer;getCloakTextureLocation()Lnet/minecraft/resources/Identifier;"))
+    private Identifier quarkosCapeTexture(Identifier original) {
         Identifier ours = CapeLayerWatch.textureOverride;
-        return ours != null ? ours : player.getCloakTextureLocation();
+        return ours != null ? ours : original;
     }
     //?} else {
-    @Redirect(method = "render", at = @At(value = "INVOKE", target = "Lnet/minecraft/client/resources/PlayerSkin;capeTexture()Lnet/minecraft/resources/Identifier;"))
-    private Identifier quarkosCapeTexture(net.minecraft.client.resources.PlayerSkin skin) {
+    @ModifyExpressionValue(method = "render", at = @At(value = "INVOKE", target = "Lnet/minecraft/client/resources/PlayerSkin;capeTexture()Lnet/minecraft/resources/Identifier;"))
+    private Identifier quarkosCapeTexture(Identifier original) {
         Identifier ours = CapeLayerWatch.textureOverride;
-        return ours != null ? ours : skin.capeTexture();
+        return ours != null ? ours : original;
     }
     //?}
     *///?} else if <1.21.11 {

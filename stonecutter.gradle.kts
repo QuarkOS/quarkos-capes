@@ -61,6 +61,9 @@ stonecutter parameters {
             replace("@Mixin(", "@Mixin(remap = false, value = ")
             replace("@Inject(", "@Inject(remap = false, ")
             replace("@Redirect(", "@Redirect(remap = false, ")
+            replace("@WrapMethod(", "@WrapMethod(remap = false, ")
+            replace("@WrapOperation(", "@WrapOperation(remap = false, ")
+            replace("@ModifyExpressionValue(", "@ModifyExpressionValue(remap = false, ")
             replace("@Accessor(\"", "@Accessor(remap = false, value = \"")
             replace("@Invoker(\"", "@Invoker(remap = false, value = \"")
         }

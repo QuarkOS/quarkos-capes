@@ -47,7 +47,7 @@ fun validateReleaseService(value: String, allowLocal: Boolean) {
 }
 
 fun verifyReleaseArchive(archive: java.io.File, expectedService: String, localAllowed: Boolean,
-                          dev: Boolean, banned: List<String>) {
+                          dev: Boolean, banned: List<String>, release: Boolean, bannedHarness: List<String>) {
             ZipFile(archive).use { zip ->
                 val serviceEntry = zip.getEntry("quarkos_capes-service.properties")
                 check(serviceEntry != null) { "Missing service default in ${archive.name}" }
@@ -56,7 +56,7 @@ fun verifyReleaseArchive(archive: java.io.File, expectedService: String, localAl
                 val actualService = properties.getProperty("serviceUrl", "")
                 check(actualService == expectedService) { "Stale service default in ${archive.name}: $actualService" }
                 validateReleaseService(actualService, localAllowed)
-                for (notice in listOf("NOTICE", "Apache-2.0.txt", "Cloth-Config-LGPL-3.0.md", "GPL-3.0.txt", "OkHttp-PublicSuffix-NOTICE.txt", "MPL-2.0.txt")) {
+                for (notice in listOf("NOTICE", "Apache-2.0.txt", "Cloth-Config-LGPL-3.0.md", "GPL-3.0.txt", "MixinExtras-MIT.txt", "OkHttp-PublicSuffix-NOTICE.txt", "MPL-2.0.txt")) {
                     check(zip.getEntry("META-INF/licenses/$notice") != null) { "Missing $notice in ${archive.name}" }
                 }
                 val entries = zip.entries()
@@ -67,6 +67,9 @@ fun verifyReleaseArchive(archive: java.io.File, expectedService: String, localAl
                     check(dev || (banned.none { entry.name.contains(it) || data.contains(it) }
                             && !data.contains("text.quarkos_capes.laby."))) {
                         "Developer catalog found in ${archive.name}: ${entry.name}"
+                    }
+                    check(!release || bannedHarness.none { entry.name.contains(it) || data.contains(it) }) {
+                        "Developer harness found in ${archive.name}: ${entry.name}"
                     }
                 }
             }
@@ -95,7 +98,10 @@ val writeServiceDefault = tasks.register("writeServiceDefault") {
 
 // Applied by every loader node. The release assertion scans archive names AND bytecode/resources.
 val developmentCatalog = providers.gradleProperty("devCatalog").orNull == "true"
+val releaseBuild = providers.gradleProperty("release").orNull == "true" ||
+    gradle.startParameter.taskNames.any { it.substringAfterLast(':') == "releaseAll" }
 val catalogClasses = listOf("LabyCatalog", "LabyBrowse", "LabyWear", "LabyCompare", "ClientHarness\$LabyFrame")
+val harnessRefs = listOf("dev/quarkos/capes/client/harness", "HarnessMixins")
 tasks.withType<Jar>().configureEach {
     if (!developmentCatalog) catalogClasses.forEach { exclude("**/$it.class", "**/$it\$*.class") }
 }
@@ -109,20 +115,23 @@ tasks.withType<ProcessResources>().configureEach {
 val releaseArchives = tasks.withType<org.gradle.api.tasks.bundling.AbstractArchiveTask>().matching { it.name == "jar" || it.name == "remapJar" }
 val verifyReleaseJar = tasks.register("verifyReleaseJar") {
     group = "verification"
-    description = "Verify release service default, bundled notices and absence of developer catalog code."
+    description = "Verify release service default, bundled notices and absence of developer catalog/harness code."
     dependsOn(releaseArchives)
     val archives = releaseArchives.map { it.archiveFile }
     inputs.files(archives)
     inputs.property("devCatalog", developmentCatalog)
+    inputs.property("releaseBuild", releaseBuild)
     inputs.property("allowLocalService", allowLocalService)
     inputs.property("serviceUrl", releaseServiceUrl)
     val dev = developmentCatalog
+    val release = releaseBuild
     val localAllowed = allowLocalService
     val expectedService = releaseServiceUrl.get()
     val banned = catalogClasses.toList()
+    val bannedHarness = harnessRefs.toList()
     doLast {
         for (archive in inputs.files.files) {
-            verifyReleaseArchive(archive, expectedService, localAllowed, dev, banned)
+            verifyReleaseArchive(archive, expectedService, localAllowed, dev, banned, release, bannedHarness)
         }
     }
 }

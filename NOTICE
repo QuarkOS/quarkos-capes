@@ -10,5 +10,7 @@ Third-party components bundled in release jars (not relicensed):
   Under the LGPL you may replace the nested Cloth Config jar with a modified version.
 - OkHttp 3.14.9 and Okio 1.17.5 by Square - Apache License 2.0
   (src/main/resources/META-INF/licenses/Apache-2.0.txt, OkHttp-PublicSuffix-NOTICE.txt).
+- MixinExtras 0.5.0 by LlamaLad7 - MIT License
+  (shipped as a nested jar on Forge 1.20.1 and 1.21.1; src/main/resources/META-INF/licenses/MixinExtras-MIT.txt).
 
 See CREDITS.md and src/main/resources/META-INF/licenses/NOTICE for full attributions.
