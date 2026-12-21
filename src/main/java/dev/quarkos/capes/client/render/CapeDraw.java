@@ -42,8 +42,9 @@ public final class CapeDraw {
     private static final boolean DEFAULT_SMOOTHING = !DevFlags.HARNESS
             || !"false".equalsIgnoreCase(System.getProperty("quarkos_capes.smooth"));
     private static boolean smoothing = DEFAULT_SMOOTHING;
-    private record TryOn(LocalPlayer player, CameraType previousCamera, CapeBook.Choice choice) { }
+    private record TryOn(LocalPlayer player, CameraType previousCamera, OwnerCape cape, long generation) { }
     private static TryOn tryOn;
+    private static long tryOnGeneration;
 
     private CapeDraw() {
     }
@@ -53,11 +54,26 @@ public final class CapeDraw {
     }
 
     public static boolean tryOn(Minecraft client, OwnerCape cape) {
-        if (client.player == null) return false;
+        if (client.player == null || cape == null || !dev.quarkos.capes.sim.ImageLimits.png(cape.png)) return false;
         tickTryOn(client);
-        var texture = CapeTextures.upload(TRY_ON_TEXTURE, cape.png, false, false);
-        if (texture == null) return false;
-        tryOn = new TryOn(client.player, client.options.getCameraType(), CapeBook.local(cape, texture));
+        long gen = ++tryOnGeneration;
+        tryOn = new TryOn(client.player, client.options.getCameraType(), cape, gen);
+        if (CapeTextures.bindBundled(TRY_ON_TEXTURE, cape.png) == null) {
+            byte[] png = cape.png;
+            CapeTextures.prepareAsync(() -> {
+                if (tryOnGeneration != gen) return;
+                CapeTextures.PreparedImage prepared = CapeTextures.prepare(png, false, false, false);
+                if (prepared == null) return;
+                CapeTextures.enqueue(
+                        TRY_ON_TEXTURE,
+                        prepared,
+                        CapeTextures.Priority.HIGH,
+                        () -> tryOn != null && tryOn.generation() == gen,
+                        null,
+                        null
+                );
+            });
+        }
         client.setScreen(null);
         McBridge.thirdPerson(client.options);
         return true;
@@ -68,6 +84,7 @@ public final class CapeDraw {
         if (client.options.getCameraType() == CameraType.THIRD_PERSON_BACK) {
             client.options.setCameraType(tryOn.previousCamera());
         }
+        tryOnGeneration++;
         tryOn = null;
         CapeTextures.clear(TRY_ON_TEXTURE);
     }
@@ -80,17 +97,66 @@ public final class CapeDraw {
         private final String key;
         private byte[] current;
         private byte[] rejected;
+        private volatile long generation;
+        private boolean pending;
 
         private TextureSlot(String key) { this.key = key; }
 
         private CapeTextures.Image sync(byte[] png) {
             CapeTextures.Image image = CapeTextures.get(key);
-            if (png == current && (png.length == 0 || image != null || png == rejected)) return image;
+            if (png == current && (png.length == 0 || image != null || png == rejected || pending)) return image;
             current = png;
-            image = png.length == 0 ? null : CapeTextures.upload(key, png, false, false);
-            rejected = image == null ? png : null;
-            if (image == null) CapeTextures.clear(key);
-            return image;
+            rejected = null;
+            long ticket = ++generation;
+            if (png.length == 0) {
+                pending = false;
+                CapeTextures.clear(key);
+                return null;
+            }
+            CapeTextures.Image bundled = CapeTextures.bindBundled(key, png);
+            if (bundled != null) {
+                pending = false;
+                return bundled;
+            }
+            CapeTextures.cancel(key);
+            if (!dev.quarkos.capes.sim.ImageLimits.png(png)) {
+                pending = false;
+                rejected = png;
+                CapeTextures.clear(key);
+                return null;
+            }
+            pending = true;
+            boolean submitted = CapeTextures.prepareAsync(() -> {
+                if (ticket != generation) return;
+                CapeTextures.PreparedImage prepared = CapeTextures.prepare(png, false, false, false);
+                if (prepared == null) {
+                    Minecraft.getInstance().execute(() -> {
+                        if (ticket == generation && current == png) {
+                            pending = false;
+                            rejected = png;
+                            CapeTextures.clear(key);
+                        }
+                    });
+                    return;
+                }
+                boolean queued = CapeTextures.enqueue(
+                        key,
+                        prepared,
+                        CapeTextures.Priority.HIGH,
+                        () -> ticket == generation && current == png,
+                        uploaded -> { if (ticket == generation) pending = false; },
+                        () -> { if (ticket == generation) pending = false; }
+                );
+                if (!queued) {
+                    Minecraft.getInstance().execute(() -> {
+                        if (ticket == generation && current == png) pending = false;
+                    });
+                }
+            });
+            if (!submitted) {
+                pending = false;
+            }
+            return CapeTextures.get(key);
         }
     }
 
@@ -287,7 +353,9 @@ public final class CapeDraw {
             if (!capeOn || (fact != null && fact.elytra())) {
                 return CapeBook.none();
             }
-            if (!preview && tryOn != null && client.player == tryOn.player()) return tryOn.choice();
+            if (!preview && tryOn != null && client.player == tryOn.player()) {
+                return CapeBook.local(tryOn.cape(), CapeTextures.get(TRY_ON_TEXTURE));
+            }
 //? if dev_catalog {
             /*if (LabyWear.showing()) {
                 return LabyWear.choice();

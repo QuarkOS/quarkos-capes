@@ -2,10 +2,12 @@ package dev.quarkos.capes.client.render;
 
 import dev.quarkos.capes.client.local.ClientSettings;
 import dev.quarkos.capes.client.net.LabyCatalog;
+import net.minecraft.client.Minecraft;
 
 /** Local preview of one catalog texture. Absent unless the dev catalog flag is on. */
 public final class LabyWear {
     static final String KEY = "laby-catalog";
+    private static volatile long generation;
 
     private LabyWear() {
     }
@@ -22,12 +24,38 @@ public final class LabyWear {
         if (!LabyCatalog.enabled() || png == null || png.length == 0) {
             return;
         }
-        if (CapeTextures.upload(KEY, png, true, false, true) == null) {
+        long ticket = ++generation;
+        CapeTextures.cancel(KEY);
+        if (!dev.quarkos.capes.sim.ImageLimits.png(png)) {
             clear();
+            return;
         }
+        CapeTextures.prepareAsync(() -> {
+            if (ticket != generation || !LabyCatalog.enabled()) {
+                return;
+            }
+            CapeTextures.PreparedImage prepared = CapeTextures.prepare(png, true, false, true);
+            if (prepared == null) {
+                Minecraft.getInstance().execute(() -> {
+                    if (ticket == generation) {
+                        CapeTextures.clear(KEY);
+                    }
+                });
+                return;
+            }
+            CapeTextures.enqueue(
+                    KEY,
+                    prepared,
+                    CapeTextures.Priority.HIGH,
+                    () -> ticket == generation && LabyCatalog.enabled(),
+                    null,
+                    null
+            );
+        });
     }
 
     public static void clear() {
+        generation++;
         CapeTextures.clear(KEY);
     }
 

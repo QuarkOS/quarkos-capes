@@ -233,6 +233,16 @@ public final class BrowseScreen extends CapeBrowserScreen<CatalogClient.Item> {
     }
 
     @Override
+    protected void requestPreparedThumbnail(CatalogClient.Item item, java.util.function.BiConsumer<OwnerCape, dev.quarkos.capes.client.render.CapeTextures.PreparedImage> ready, Consumer<String> error) {
+        if (catalog == SITE) {
+            if (LabyGallery.SOURCE.equals(item.source())) LabyGallery.thumbnail(item, ready, error);
+            else SiteApi.thumbnail(item, ready, error);
+        } else {
+            super.requestPreparedThumbnail(item, ready, error);
+        }
+    }
+
+    @Override
     protected void requestPreview(CatalogClient.Item item, Consumer<OwnerCape> ready, Consumer<String> error) {
         catalog.detail(item, detail -> requestThumbnail(detail, ready, error), error);
     }

@@ -1,5 +1,7 @@
 package dev.quarkos.capes.client.net;
 
+import com.mojang.blaze3d.platform.NativeImage;
+import dev.quarkos.capes.client.McBridge;
 import dev.quarkos.capes.sim.JsonValues;
 
 import javax.imageio.ImageIO;
@@ -84,6 +86,233 @@ public final class LabySource {
         }
         writePng(equippedFile, texture);
         return texture;
+    }
+
+    /**
+     * In-memory variant of {@link #worn} that decodes once into a {@link NativeImage}
+     * and hands the pixels directly to {@code CapeTextures} while keeping disk cache writes off-thread.
+     */
+    public static NativeImage wornImage(boolean allowed, UUID id, Path cache, Get http) throws IOException {
+        if (!allowed || id == null || http == null) {
+            return null;
+        }
+        Path root = cache.resolve("labymod");
+        Path miss = root.resolve("miss").resolve(id.toString());
+        if (freshMiss(miss)) {
+            return null;
+        }
+        Path equippedFile = root.resolve("worn").resolve(id + ".png");
+        byte[] cached = readPng(equippedFile);
+        if (cached != null) {
+            return decodeNative(cached);
+        }
+        byte[] equipped = fetchPng(EQUIPPED + id, "equipped", http);
+        if (equipped != null) {
+            PresentedImage shown = presentNative(equipped);
+            if (shown != null) {
+                try {
+                    if (shown.modified()) {
+                        writeNativePng(equippedFile, shown.image());
+                    } else {
+                        writePng(equippedFile, equipped);
+                    }
+                } catch (IOException ignored) {
+                    // Cache write failure should not prevent rendering the decoded cape.
+                }
+                return shown.image();
+            }
+        }
+        String jsonUrl = TEXTURES + id + "/textures";
+        Hit doc = fetch(jsonUrl, "textures", http);
+        if (doc == null || doc.status / 100 != 2 || doc.body == null) {
+            if (doc != null && doc.status == 404) {
+                writeMiss(miss);
+            }
+            return null;
+        }
+        String text = new String(doc.body, java.nio.charset.StandardCharsets.UTF_8);
+        String hash = activeHash(text, "CLOAK");
+        if (hash == null) {
+            hash = activeHash(text, "CAPE");
+        }
+        if (hash == null) {
+            writeMiss(miss);
+            return null;
+        }
+        NativeImage texture = textureImage(hash, root, equippedFile, http);
+        if (texture == null) {
+            writeMiss(miss);
+            return null;
+        }
+        return texture;
+    }
+
+    private static NativeImage textureImage(String hash, Path labyRoot, Path equippedFile, Get http) throws IOException {
+        if (!hashOk(hash) || http == null) {
+            return null;
+        }
+        Path file = labyRoot.resolve("atlas").resolve(hash.toLowerCase() + ".png");
+        byte[] cached = readPng(file);
+        if (cached != null) {
+            try {
+                writePng(equippedFile, cached);
+            } catch (IOException ignored) {
+            }
+            return decodeNative(cached);
+        }
+        byte[] raw = fetchPng(TEXTURE_FILE + hash + ".png", "texture", http);
+        if (raw == null) {
+            return null;
+        }
+        PresentedImage shown = presentNative(raw);
+        if (shown == null) {
+            return null;
+        }
+        try {
+            if (shown.modified()) {
+                writeNativePng(file, shown.image());
+                writeNativePng(equippedFile, shown.image());
+            } else {
+                writePng(file, raw);
+                writePng(equippedFile, raw);
+            }
+        } catch (IOException ignored) {
+        }
+        return shown.image();
+    }
+
+    /**
+     * Decodes a LabyMod PNG directly into a vanilla-atlas {@link NativeImage} without
+     * re-encoding PNG bytes. Caller owns the returned {@link NativeImage}.
+     */
+    public static NativeImage presentImage(byte[] png) {
+        PresentedImage presented = presentNative(png);
+        return presented == null ? null : presented.image();
+    }
+
+    private record PresentedImage(NativeImage image, boolean modified) { }
+
+    private static PresentedImage presentNative(byte[] png) {
+        if (!dev.quarkos.capes.sim.ImageLimits.png(png)) {
+            return null;
+        }
+        NativeImage image = decodeNative(png);
+        if (image == null) {
+            return null;
+        }
+        try {
+            if (placeholder(image)) {
+                image.close();
+                return null;
+            }
+            int width = image.getWidth();
+            int height = image.getHeight();
+            if (vanillaAtlas(width, height)) {
+                return new PresentedImage(image, false);
+            }
+            NativeImage atlas = netAtlas(image);
+            if (atlas == null) {
+                return new PresentedImage(image, false);
+            }
+            image.close();
+            return new PresentedImage(atlas, true);
+        } catch (IOException | RuntimeException e) {
+            image.close();
+            return null;
+        }
+    }
+
+    private static NativeImage decodeNative(byte[] png) {
+        try {
+            return NativeImage.read(new ByteArrayInputStream(png));
+        } catch (IOException e) {
+            return null;
+        }
+    }
+
+    private static NativeImage netAtlas(NativeImage image) throws IOException {
+        int width = image.getWidth();
+        int height = image.getHeight();
+        if (width < 22 || width % 22 != 0) {
+            return null;
+        }
+        int scale = width / 22;
+        int netFrame = 17 * scale;
+        if (netFrame <= 0 || height < netFrame || height % netFrame != 0) {
+            return null;
+        }
+        int frames = height / netFrame;
+        int frameHeight = 32 * scale;
+        if (!dev.quarkos.capes.sim.ImageLimits.dimensions(64 * scale, frameHeight * frames) || frames > 256) {
+            throw new IOException("cape atlas too large");
+        }
+        NativeImage atlas = new NativeImage(64 * scale, frameHeight * frames, true);
+        try {
+            for (int frame = 0; frame < frames; frame++) {
+                int srcY = frame * netFrame;
+                int dstY = frame * frameHeight;
+                for (int y = 0; y < netFrame; y++) {
+                    for (int x = 0; x < width; x++) {
+                        McBridge.setPixel(atlas, x, dstY + y, McBridge.pixel(image, x, srcY + y));
+                    }
+                }
+            }
+            return atlas;
+        } catch (RuntimeException failure) {
+            atlas.close();
+            throw failure;
+        }
+    }
+
+    private static boolean placeholder(NativeImage image) {
+        if (image.getWidth() < 1 || image.getHeight() < 1 || !markedCorner(image)) {
+            return false;
+        }
+        int distinct = 0;
+        int previous = 0;
+        int step = Math.max(1, Math.max(image.getWidth(), image.getHeight()) / 24);
+        for (int y = 0; y < image.getHeight(); y += step) {
+            for (int x = 0; x < image.getWidth(); x += step) {
+                int pixel = McBridge.pixel(image, x, y);
+                if (distinct == 0) {
+                    previous = pixel;
+                    distinct = 1;
+                } else if (pixel != previous) {
+                    previous = pixel;
+                    distinct++;
+                    if (distinct > 4) {
+                        return false;
+                    }
+                }
+            }
+        }
+        return true;
+    }
+
+    private static boolean markedCorner(NativeImage image) {
+        int[] direct = new int[4];
+        int[] swapped = new int[4];
+        int i = 0;
+        for (int y = 0; y < image.getHeight() && i < 4; y++) {
+            for (int x = 0; x < image.getWidth() && i < 4; x++) {
+                int pixel = McBridge.pixel(image, x, y);
+                direct[i] = pixel;
+                int a = (pixel >>> 24) & 255;
+                int c1 = (pixel >>> 16) & 255;
+                int c2 = (pixel >>> 8) & 255;
+                int c3 = pixel & 255;
+                swapped[i] = (a << 24) | (c3 << 16) | (c2 << 8) | c1;
+                i++;
+            }
+        }
+        return LabyMark.placeholder(direct) || LabyMark.placeholder(swapped);
+    }
+
+    private static void writeNativePng(Path file, NativeImage image) throws IOException {
+        Files.createDirectories(file.getParent());
+        Path temp = file.resolveSibling(file.getFileName() + ".part");
+        image.writeToFile(temp);
+        Files.move(temp, file, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
     }
 
     public static byte[] texture(String hash, Path labyRoot, Get http) throws IOException {
