@@ -22,9 +22,13 @@ public final class JsonValues {
     }
 
     public static Object parse(String text) {
+        return box(parseElement(text));
+    }
+
+    static JsonElement parseElement(String text) {
         limits(text);
         try {
-            return box(JsonParser.parseString(text));
+            return JsonParser.parseString(text);
         } catch (JsonSyntaxException e) {
             throw new Bad(e.getMessage() == null ? "bad json" : e.getMessage());
         }

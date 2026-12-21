@@ -1,5 +1,6 @@
 package dev.quarkos.capes.client.render;
 
+import dev.quarkos.capes.sim.CapeGeometry;
 import dev.quarkos.capes.sim.CapeLift;
 import net.minecraft.client.Minecraft;
 import net.minecraft.util.Mth;
@@ -50,7 +51,7 @@ public final class PlayerFacts {
     public static void tick(Minecraft client) {
         if (client.level != previousLevel) {
             BY_ID.clear(); ENTITY.clear();
-            ClothSim.clear(); CapeBook.clearPlayers();
+            ClothSim.clear(); CapeBook.clearPlayers(); CapeGeometry.clearCache();
             previousLevel = client.level;
         }
         if (client.level == null) {

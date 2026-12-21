@@ -250,6 +250,18 @@ class CapeCoreTest {
     void modelRejectsAnExtraFieldAndAnOversizedCube() {
         assertThrows(CapeModelJson.Invalid.class, () -> CapeModelJson.parse("{\"cubes\":[],\"note\":1}", 64, 32));
         assertThrows(CapeModelJson.Invalid.class, () -> CapeModelJson.parse("{\"cubes\":[{\"x\":0,\"y\":0,\"z\":0,\"w\":33,\"h\":1,\"d\":1,\"u\":0,\"v\":0}]}", 64, 32));
+        assertThrows(CapeModelJson.Invalid.class, () -> CapeModelJson.parse("{\"cubes\":[{\"x\":0,\"y\":0,\"z\":0,\"w\":1.5,\"h\":1,\"d\":1,\"u\":0,\"v\":0}]}", 64, 32));
+        assertThrows(CapeModelJson.Invalid.class, () -> CapeModelJson.parse("{\"cubes\":[{\"x\":0,\"y\":0,\"z\":0,\"w\":1e1,\"h\":1,\"d\":1,\"u\":0,\"v\":0}]}", 64, 32));
+        assertThrows(CapeModelJson.Invalid.class, () -> CapeModelJson.parse("{\"cubes\":[{\"x\":0,\"y\":0,\"z\":0,\"w\":1,\"h\":1,\"d\":1,\"u\":0}]}", 64, 32));
+        assertThrows(CapeModelJson.Invalid.class, () -> CapeModelJson.parse("[]", 64, 32));
+        assertThrows(CapeModelJson.Invalid.class, () -> CapeModelJson.parse("/*comment*/{\"cubes\":[]}", 64, 32));
+        // 5500 three-byte UTF-8 characters exceed MAX_BYTES (16 KiB) while having fewer than 16384 chars.
+        String multiByteOversized = "{\"cubes\":[]}" + "\u20AC".repeat(5500);
+        assertThrows(CapeModelJson.Invalid.class, () -> CapeModelJson.parse(multiByteOversized, 64, 32));
+        assertEquals(CapeGeometry.model(Samples.cloak(), 0, 1, 64, 32, false), CapeGeometry.compileModel(Samples.cloak(), 64, 32));
+        assertTrue(CapeGeometry.compileModel(null, 64, 32).isEmpty());
+        assertTrue(CapeGeometry.compileModel("{broken", 64, 32).isEmpty());
+        assertTrue(CapeGeometry.compileModel(multiByteOversized, 64, 32).isEmpty());
     }
 
     @Test

@@ -170,7 +170,7 @@ public final class SiteApi {
             OwnerCape cape = owner(item,png);
             var texture = CapeTextures.upload(CapeBook.textureKey(id),png,false,false);
             if (texture == null) return;
-            CapeBook.remote(id,new CapeBook.Remote(cape.style,cape.animateFrames,cape.frameCount,cape.frameWidth,cape.frameHeight,cape.frameDelayMs,cape.modelJson,"accepted"));
+            CapeBook.remote(id,new CapeBook.Remote(cape.style,cape.animateFrames,cape.frameCount,cape.frameWidth,cape.frameHeight,cape.frameDelayMs,cape.modelJson,"accepted","model".equals(cape.style)?cape.modelQuads():List.of()));
             CapeBook.remoteSource(id,item.source()); REMOTE.put(id,identity);
         }, ignored -> { if (request == remoteGeneration) PENDING_IMAGES.remove(id, identity); });
     }

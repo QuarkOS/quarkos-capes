@@ -1,9 +1,12 @@
 package dev.quarkos.capes.sim;
 
-import java.nio.charset.StandardCharsets;
+import com.google.gson.JsonArray;
+import com.google.gson.JsonElement;
+import com.google.gson.JsonObject;
+import com.google.gson.JsonPrimitive;
+
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Map;
 import java.util.Set;
 
 /** Validates the cube model carried beside a cape. Unknown fields are rejected. */
@@ -29,41 +32,72 @@ public final class CapeModelJson {
         if (json == null) {
             throw new Invalid("model is missing");
         }
-        if (json.getBytes(StandardCharsets.UTF_8).length > MAX_BYTES) {
+        if (utf8Bytes(json) > MAX_BYTES) {
             throw new Invalid("model exceeds 16 KiB");
         }
-        Object parsed;
+        JsonElement parsed;
         try {
-            parsed = JsonValues.parse(json);
+            parsed = JsonValues.parseElement(json);
         } catch (JsonValues.Bad bad) {
             throw new Invalid(bad.getMessage());
         }
-        Map<String, Object> root = JsonValues.object(parsed);
-        if (root.size() != 1 || !root.containsKey("cubes")) {
+        if (parsed == null || !parsed.isJsonObject()) {
+            throw new Invalid("expected an object");
+        }
+        JsonObject root = parsed.getAsJsonObject();
+        if (root.size() != 1 || !root.has("cubes")) {
             throw new Invalid("model has an unknown field");
         }
-        Object cubesValue = root.get("cubes");
-        if (!(cubesValue instanceof List<?> cubes)) {
+        JsonElement cubesValue = root.get("cubes");
+        if (cubesValue == null || !cubesValue.isJsonArray()) {
             throw new Invalid("cubes must be an array");
         }
+        JsonArray cubes = cubesValue.getAsJsonArray();
         if (cubes.size() > MAX_CUBES) {
             throw new Invalid("too many cubes");
         }
         List<Cube> out = new ArrayList<>(cubes.size());
-        for (Object item : cubes) {
+        for (JsonElement item : cubes) {
             out.add(cube(item, frameWidth, frameHeight));
         }
         return List.copyOf(out);
     }
 
-    private static Cube cube(Object item, int frameWidth, int frameHeight) {
-        Map<String, Object> map = JsonValues.object(item);
+    private static int utf8Bytes(String text) {
+        int bytes = 0;
+        int len = text.length();
+        for (int i = 0; i < len; i++) {
+            char c = text.charAt(i);
+            if (c <= 0x7F) {
+                bytes++;
+            } else if (c <= 0x7FF) {
+                bytes += 2;
+            } else if (Character.isHighSurrogate(c) && i + 1 < len && Character.isLowSurrogate(text.charAt(i + 1))) {
+                bytes += 4;
+                i++;
+            } else if (Character.isSurrogate(c)) {
+                bytes++;
+            } else {
+                bytes += 3;
+            }
+            if (bytes > MAX_BYTES) {
+                return bytes;
+            }
+        }
+        return bytes;
+    }
+
+    private static Cube cube(JsonElement item, int frameWidth, int frameHeight) {
+        if (item == null || !item.isJsonObject()) {
+            throw new Invalid("expected an object");
+        }
+        JsonObject map = item.getAsJsonObject();
         for (String key : map.keySet()) {
             if (!CUBE_FIELDS.contains(key)) {
                 throw new Invalid("cube has an unknown field");
             }
         }
-        if (!map.keySet().containsAll(CUBE_FIELDS)) {
+        if (map.size() != CUBE_FIELDS.size()) {
             throw new Invalid("cube is missing a field");
         }
         int x = integer(map.get("x"), "x", -32, 32);
@@ -77,13 +111,27 @@ public final class CapeModelJson {
         return new Cube(x, y, z, w, h, d, u, v);
     }
 
-    private static int integer(Object value, String name, int min, int max) {
-        if (!(value instanceof Long number)) {
+    private static int integer(JsonElement value, String name, int min, int max) {
+        if (value == null || !value.isJsonPrimitive()) {
+            throw new Invalid(name + " must be an integer");
+        }
+        JsonPrimitive primitive = value.getAsJsonPrimitive();
+        if (!primitive.isNumber()) {
+            throw new Invalid(name + " must be an integer");
+        }
+        String raw = primitive.getAsString();
+        if (raw.indexOf('.') >= 0 || raw.indexOf('e') >= 0 || raw.indexOf('E') >= 0) {
+            throw new Invalid(name + " must be an integer");
+        }
+        long number;
+        try {
+            number = primitive.getAsLong();
+        } catch (NumberFormatException invalid) {
             throw new Invalid(name + " must be an integer");
         }
         if (number < min || number > max) {
             throw new Invalid(name + " is out of range");
         }
-        return number.intValue();
+        return (int) number;
     }
 }

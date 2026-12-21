@@ -7,7 +7,10 @@ import dev.quarkos.capes.client.local.OwnerCape;
 import dev.quarkos.capes.client.local.Samples;
 import dev.quarkos.capes.client.net.LabyCatalog;
 import dev.quarkos.capes.client.net.RefreshGate;
+import dev.quarkos.capes.client.render.CapeBook;
+import dev.quarkos.capes.client.render.CapeTextures;
 import dev.quarkos.capes.sim.CapeGeometry;
+import dev.quarkos.capes.sim.CapeModelJson;
 import dev.quarkos.capes.sim.WaveCloth;
 import org.junit.jupiter.api.Test;
 
@@ -93,6 +96,60 @@ class BughuntTest {
         for (int i = 0; i < 140; i++) CapeGeometry.model(model + " ".repeat(i + 1), 0, 1, 64, 32, false);
         assertNotSame(cached, CapeGeometry.model(model, 0, 1, 64, 32, false));
         assertEquals(expected, CapeGeometry.model(model, 0, 1, 64, 32, false));
+    }
+
+    @Test void clearCacheEvictsCachedModels() {
+        String model = Samples.cloak();
+        var cached = CapeGeometry.model(model, 0, 1, 64, 32, false);
+        assertSame(cached, CapeGeometry.model(model, 0, 1, 64, 32, false));
+        CapeGeometry.clearCache();
+        var rebuilt = CapeGeometry.model(model, 0, 1, 64, 32, false);
+        assertNotSame(cached, rebuilt);
+        assertEquals(cached, rebuilt);
+    }
+
+    @Test void precompiledChoiceReusesQuadsAndInvalidatesOnOwnerCapeEdit() {
+        OwnerCape cape = OwnerCape.sampleCloak();
+        CapeTextures.Image image = new CapeTextures.Image(null, 64, 32, false, 1, false, false);
+        var expected = CapeGeometry.cubes(CapeModelJson.parse(Samples.cloak(), 64, 32), 0, 1, 64, 32, false);
+
+        CapeBook.Choice first = CapeBook.local(cape, image);
+        CapeBook.Choice second = CapeBook.local(cape, image);
+        assertEquals(CapeBook.Kind.MODEL, first.kind());
+        assertEquals(expected, first.modelQuads());
+        assertSame(first.modelQuads(), second.modelQuads());
+
+        cape.frameWidth = 128;
+        CapeBook.Choice wider = CapeBook.local(cape, image);
+        assertNotSame(first.modelQuads(), wider.modelQuads());
+        assertEquals(CapeGeometry.cubes(CapeModelJson.parse(Samples.cloak(), 128, 32), 0, 1, 128, 32, false), wider.modelQuads());
+        assertSame(wider.modelQuads(), CapeBook.local(cape, image).modelQuads());
+
+        cape.frameHeight = 64;
+        CapeBook.Choice taller = CapeBook.local(cape, image);
+        assertNotSame(wider.modelQuads(), taller.modelQuads());
+        assertEquals(CapeGeometry.cubes(CapeModelJson.parse(Samples.cloak(), 128, 64), 0, 1, 128, 64, false), taller.modelQuads());
+
+        cape.modelJson = "{\"cubes\":[{\"x\":0,\"y\":0,\"z\":0,\"w\":4,\"h\":4,\"d\":1,\"u\":0,\"v\":0}]}";
+        CapeBook.Choice edited = CapeBook.local(cape, image);
+        assertNotSame(taller.modelQuads(), edited.modelQuads());
+        assertEquals(6, edited.modelQuads().size());
+
+        cape.modelJson = "{invalid";
+        CapeBook.Choice invalid = CapeBook.local(cape, image);
+        assertTrue(invalid.modelQuads().isEmpty());
+
+        cape.modelJson = "{\"cubes\":[],\"pad\":\"" + "a".repeat(CapeModelJson.MAX_BYTES) + "\"}";
+        CapeBook.Choice oversized = CapeBook.local(cape, image);
+        assertTrue(oversized.modelQuads().isEmpty());
+
+        cape.modelJson = null;
+        assertTrue(CapeBook.local(cape, image).modelQuads().isEmpty());
+
+        CapeBook.Remote remote = new CapeBook.Remote("model", false, 1, 64, 32, new int[] {100}, Samples.cloak(), "accepted");
+        assertEquals(expected, remote.modelQuads());
+        CapeBook.Remote invalidRemote = new CapeBook.Remote("model", false, 1, 64, 32, new int[] {100}, "{\"cubes\":[{\"x\":0}]}", "accepted");
+        assertTrue(invalidRemote.modelQuads().isEmpty());
     }
 
     @Test void hotPathsHaveGenerousAllocationBounds() {
