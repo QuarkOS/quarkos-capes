@@ -6,24 +6,22 @@ plugins {
     id("dev.kikugie.loom-back-compat")
 }
 
-// Stonecutter nodes share a coordinate space; setting `group` here makes the version nodes collide.
-version = "${property("mod.version")}+${sc.current.version}"
-base.archivesName = "quarkos_capes-fabric"
+apply(from = rootProject.file("gradle/common-loader.gradle.kts"))
 
-val releaseBuild = providers.gradleProperty("release").orNull == "true" ||
-    gradle.startParameter.taskNames.any { it.substringAfterLast(':') == "releaseAll" }
+val modVersion: String by extra
+val releaseBuild: Boolean by extra
+val quarkosUrl: (String) -> String by extra
+val compareSemver: (String, String) -> Int by extra
+val configureMixinFiltering: (ProcessResources, String, String, Boolean) -> Unit by extra
+val devFlagsDir: Provider<Directory> by extra
+
+// Stonecutter nodes share a coordinate space; setting `group` here makes the version nodes collide.
+version = "$modVersion+${sc.current.version}"
+base.archivesName = "quarkos_capes-fabric"
 
 val unobfuscated = loomx.isUnobfuscated
 val requiredJava = if (sc.current.parsed >= "26.1") JavaVersion.VERSION_25 else JavaVersion.VERSION_21
 val accessWidener = if (unobfuscated) "accesswidener/26.3/quarkos_capes.accesswidener" else "quarkos_capes.accesswidener"
-
-fun quarkosUrl(name: String): String {
-    val value = providers.gradleProperty("quarkos.$name").orNull?.trim().orEmpty()
-    if (value.isEmpty()) {
-        throw GradleException("Set quarkos.$name in gradle.properties")
-    }
-    return value
-}
 
 repositories {
     mavenCentral()
@@ -154,11 +152,10 @@ tasks {
         }
 
         val minecraftVersion = sc.current.version
-        inputs.property("releaseBuild", releaseBuild)
         val props = buildMap {
             register("id", sc.properties["mod.id"])
             register("name", sc.properties["mod.name"])
-            register("version", "${sc.properties.get<String>("mod.version")}+$minecraftVersion")
+            register("version", "$modVersion+$minecraftVersion")
             register("minecraft", sc.properties["mod.mc_compat"])
             register("java", ">=${requiredJava.majorVersion}")
             register("accessWidener", accessWidener)
@@ -182,19 +179,12 @@ tasks {
         filesMatching("fabric.mod.json") {
             expand(props)
         }
-        val legacyCapeMixin = sc.current.parsed < "1.21.11"
-        filesMatching("quarkos_capes.mixins.json") {
-            filter { line ->
-                var next = line
-                if (legacyCapeMixin) next = next.replace("ElytraTextureMixin", "ElytraTextureMixin121")
-                if (unobfuscated) next = next.replace("JAVA_21", "JAVA_${requiredJava.majorVersion}")
-                if (sc.current.parsed >= "26.3") next = next.replace("\"CapePauseButtonMixin\"", "\"CapePauseButtonMixin\", \"CapeKeyMixin\"")
-                if (releaseBuild) {
-                    next = next.replace(", \"ShotCameraMixin\", \"ShotSkinMixin\"", "")
-                }
-                next
-            }
-        }
+        configureMixinFiltering(
+            this,
+            minecraftVersion,
+            if (unobfuscated) "JAVA_${requiredJava.majorVersion}" else "JAVA_21",
+            compareSemver(minecraftVersion, "26.3") >= 0,
+        )
     }
 
     withType<JavaExec>().configureEach {
@@ -323,43 +313,11 @@ tasks {
         val name = project.property("mod.id")
         inputs.property("mod_id", name)
         from(rootProject.file("LICENSE")) { rename { "${it}_$name" } }
-        if (releaseBuild) {
-            exclude("dev/quarkos/capes/client/harness/**")
-            exclude("dev/quarkos/capes/client/net/LabyCatalog.class")
-            exclude("dev/quarkos/capes/client/net/LabyCatalog\$*.class")
-            exclude("dev/quarkos/capes/client/net/LabyBrowse.class")
-            exclude("dev/quarkos/capes/client/net/LabyBrowse\$*.class")
-            exclude("dev/quarkos/capes/client/render/LabyWear.class")
-            exclude("dev/quarkos/capes/client/mixin/ShotCameraMixin.class")
-            exclude("dev/quarkos/capes/client/mixin/ShotSkinMixin.class")
-        }
     }
 }
 
-val devFlagsDir = layout.buildDirectory.dir("generated/devflags")
-val writeDevFlags = tasks.register("writeDevFlags") {
-    val out = devFlagsDir.map { it.file("dev/quarkos/capes/DevFlags.java") }
-    outputs.file(out)
-    inputs.property("release", releaseBuild)
-    doLast {
-        val file = out.get().asFile
-        file.parentFile.mkdirs()
-        val enabled = !releaseBuild
-        file.writeText(
-            """
-            package dev.quarkos.capes;
-            public final class DevFlags {
-                public static final boolean HARNESS = $enabled;
-                public static final boolean CATALOG = $enabled;
-                private DevFlags() {}
-            }
-            """.trimIndent() + "\n"
-        )
-    }
-}
 sourceSets.named("main") {
     java.srcDir(devFlagsDir)
 }
-tasks.named("compileJava") { dependsOn(writeDevFlags) }
 apply(from = rootProject.file("gradle/strip-module-info.gradle.kts"))
 apply(from = rootProject.file("gradle/release.gradle.kts"))
