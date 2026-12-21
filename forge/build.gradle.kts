@@ -8,6 +8,7 @@ import org.objectweb.asm.Opcodes
 import org.objectweb.asm.commons.ClassRemapper
 import org.objectweb.asm.commons.Remapper
 import java.util.UUID
+import java.util.zip.GZIPInputStream
 import java.util.zip.ZipEntry
 import java.util.zip.ZipInputStream
 import java.util.zip.ZipOutputStream
@@ -30,30 +31,63 @@ private val forge1201Parents = HashMap<String, List<String>>(20_000)
 
 private fun forge1201Load() {
     if (forge1201Parents.isNotEmpty()) return
-    // ForgeGradle's slime launcher writes this when a Forge 1.20.1 run is prepared. Look in the
-    // configured GRADLE_USER_HOME first (Quark uses D:\dev\capes-gradle-home), then ~/.gradle.
-    val sub = "caches/minecraftforge/forgegradle/slime-launcher/cache/net/minecraftforge/forge/1.20.1-47.4.29/mappings/srgs"
-    val roots = listOfNotNull(System.getenv("GRADLE_USER_HOME")?.let { File(it, sub) },
-        File(System.getProperty("user.home"), ".gradle/$sub"))
-    val srg = roots.filter { it.isDirectory }.flatMap { it.walkTopDown().filter { f -> f.isFile && f.name == "mcp-srg.srg" }.toList() }
-        .firstOrNull() ?: error("mcp-srg.srg not found under ${roots.joinToString()}: run :forge:1.20.1:runClient once to let ForgeGradle write it")
-    srg.forEachLine { line ->
-        when {
-            line.startsWith("MD: ") -> {
-                val parts = line.split(' ')
-                val slash = parts[1].lastIndexOf('/')
-                val srgSlash = parts[3].lastIndexOf('/')
-                val owner = parts[1].substring(0, slash)
-                val name = parts[1].substring(slash + 1)
-                forge1201Methods["$owner.$name${parts[2]}"] = parts[3].substring(srgSlash + 1)
+    // ForgeGradle's slime launcher writes mcp-srg.srg when a Forge 1.20.1 run is prepared, while
+    // mavenizer always writes official-1.20.1-obf.tsrg.gz during compile setup (including on CI).
+    // Look in the configured GRADLE_USER_HOME first (Quark uses D:\dev\capes-gradle-home), then ~/.gradle.
+    val gradleHomes = listOfNotNull(
+        System.getenv("GRADLE_USER_HOME")?.let { File(it) },
+        File(System.getProperty("user.home"), ".gradle")
+    )
+    val slimeSub = "caches/minecraftforge/forgegradle/slime-launcher/cache/net/minecraftforge/forge/1.20.1-47.4.29/mappings/srgs"
+    val slimeRoots = gradleHomes.map { File(it, slimeSub) }
+    val srg = slimeRoots.filter { it.isDirectory }
+        .flatMap { it.walkTopDown().filter { f -> f.isFile && f.name == "mcp-srg.srg" }.toList() }
+        .firstOrNull()
+    if (srg != null) {
+        srg.forEachLine { line ->
+            when {
+                line.startsWith("MD: ") -> {
+                    val parts = line.split(' ')
+                    val slash = parts[1].lastIndexOf('/')
+                    val srgSlash = parts[3].lastIndexOf('/')
+                    val owner = parts[1].substring(0, slash)
+                    val name = parts[1].substring(slash + 1)
+                    forge1201Methods["$owner.$name${parts[2]}"] = parts[3].substring(srgSlash + 1)
+                }
+                line.startsWith("FD: ") -> {
+                    val parts = line.split(' ')
+                    val slash = parts[1].lastIndexOf('/')
+                    val srgSlash = parts[2].lastIndexOf('/')
+                    val owner = parts[1].substring(0, slash)
+                    val name = parts[1].substring(slash + 1)
+                    forge1201Fields["$owner.$name"] = parts[2].substring(srgSlash + 1)
+                }
             }
-            line.startsWith("FD: ") -> {
-                val parts = line.split(' ')
-                val slash = parts[1].lastIndexOf('/')
-                val srgSlash = parts[2].lastIndexOf('/')
-                val owner = parts[1].substring(0, slash)
-                val name = parts[1].substring(slash + 1)
-                forge1201Fields["$owner.$name"] = parts[2].substring(srgSlash + 1)
+        }
+    } else {
+        val mcpSub = "caches/minecraftforge/forgegradle/mavenizer/caches/mcp/de/oceanlabs/mcp/mcp_config"
+        val mcpRoots = gradleHomes.map { File(it, mcpSub) }
+        val tsrg = mcpRoots.filter { it.isDirectory }
+            .flatMap { it.walkTopDown().filter { f -> f.isFile && f.name == "official-1.20.1-obf.tsrg.gz" }.toList() }
+            .firstOrNull()
+            ?: error(
+                "Forge 1.20.1 SRG mappings not found (checked mcp-srg.srg under ${slimeRoots.joinToString()} " +
+                    "and official-1.20.1-obf.tsrg.gz under ${mcpRoots.joinToString()})"
+            )
+        var currentClass = ""
+        GZIPInputStream(tsrg.inputStream()).bufferedReader(Charsets.UTF_8).useLines { lines ->
+            for (line in lines) {
+                if (line.isEmpty() || line.startsWith("tsrg2 ")) continue
+                if (!line.startsWith('\t')) {
+                    currentClass = line.substringBefore(' ')
+                } else if (!line.startsWith("\t\t")) {
+                    val parts = line.substring(1).split(' ')
+                    if (parts.size == 2) {
+                        forge1201Fields["$currentClass.${parts[0]}"] = parts[1]
+                    } else if (parts.size == 3) {
+                        forge1201Methods["$currentClass.${parts[0]}${parts[1]}"] = parts[2]
+                    }
+                }
             }
         }
     }
