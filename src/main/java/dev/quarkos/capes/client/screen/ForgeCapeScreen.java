@@ -74,6 +74,7 @@ public final class ForgeCapeScreen extends CapeUiScreen {
                 toggle("toggle.gravity_vector", cloth.computeGravityVector(), CapeBoard::gravityVector);
             }
             case SOURCES -> {
+                toggle("toggle.cape_service", settings.enableCapeService, CapeBoard::capeService);
                 for (String provider : CapeCalls.PROVIDERS) {
                     toggle("toggle." + provider, settings.providerEnabled(provider), value -> CapeBoard.provider(provider, value));
                 }

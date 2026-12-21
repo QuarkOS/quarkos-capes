@@ -156,6 +156,10 @@ public final class CapeBoard {
         settings().localOnly = on;
     }
 
+    public static void capeService(boolean on) {
+        settings().enableCapeService = on;
+    }
+
     public static void elytra(boolean on) {
         settings().enableElytraTexture = on;
     }
@@ -173,9 +177,13 @@ public final class CapeBoard {
         }
     }
 
+    private static String serviceBlockedMessage() {
+        return message(settings().localOnly ? "offline" : "service_disabled");
+    }
+
     public static void publish(Consumer<String> note) {
-        if (settings().localOnly) {
-            note.accept(message("offline"));
+        if (!settings().capeServiceEnabled()) {
+            note.accept(serviceBlockedMessage());
             return;
         }
         note.accept(message("publishing"));
@@ -183,8 +191,8 @@ public final class CapeBoard {
     }
 
     public static void unpublish(Consumer<String> note) {
-        if (settings().localOnly) {
-            note.accept(message("offline"));
+        if (!settings().capeServiceEnabled()) {
+            note.accept(serviceBlockedMessage());
             return;
         }
         note.accept(message("unpublishing"));
@@ -192,8 +200,8 @@ public final class CapeBoard {
     }
 
     public static void report(String id, Consumer<String> note) {
-        if (settings().localOnly) {
-            note.accept(message("offline"));
+        if (!settings().capeServiceEnabled()) {
+            note.accept(serviceBlockedMessage());
             return;
         }
         if (id == null || id.isBlank()) {

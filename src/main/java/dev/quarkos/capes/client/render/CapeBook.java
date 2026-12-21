@@ -134,7 +134,7 @@ public final class CapeBook {
         Remote remote = REMOTE.get(id);
         String remoteKey = TEXTURE_KEYS.get(id);
         CapeTextures.Image ours = remoteKey == null ? null : CapeTextures.get(remoteKey);
-        if (remote != null && "accepted".equals(remote.status) && ours != null
+        if (settings.enableCapeService && remote != null && "accepted".equals(remote.status) && ours != null
                 && (!"labymod".equals(REMOTE_SOURCES.get(id)) || settings.enableLabyMod)) {
             return fromRemote(remote, ours);
         }
@@ -174,7 +174,7 @@ public final class CapeBook {
         if (ClientSettings.get().localOnly || !ClientSettings.get().showOthers) return null;
         String remoteKey = TEXTURE_KEYS.get(id);
         CapeTextures.Image ours = remoteKey == null ? null : CapeTextures.get(remoteKey);
-        if (ours != null && ours.elytra() && (!"labymod".equals(REMOTE_SOURCES.get(id)) || ClientSettings.get().enableLabyMod)) {
+        if (ClientSettings.get().enableCapeService && ours != null && ours.elytra() && (!"labymod".equals(REMOTE_SOURCES.get(id)) || ClientSettings.get().enableLabyMod)) {
             return ours.id();
         }
         String providerKey = PROVIDER.get(id);

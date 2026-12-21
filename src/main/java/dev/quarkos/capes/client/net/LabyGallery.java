@@ -92,8 +92,13 @@ public final class LabyGallery {
         return CREDIT + id;
     }
 
+    private static String blockedKey(ClientSettings settings) {
+        return settings.localOnly ? "offline" : "labymod_disabled";
+    }
+
     public static void page(CatalogClient.Query query, Consumer<CatalogClient.Page> ok, Consumer<String> fail) {
-        if (ClientSettings.get().localOnly) { fail.accept(SiteApi.message("offline")); return; }
+        ClientSettings initial = ClientSettings.get();
+        if (!initial.labyModEnabled()) { fail.accept(SiteApi.message(blockedKey(initial))); return; }
         String url = pageUrl(query.kind(), query.q(), query.sort(), query.style(), query.cursor());
         if (url.isEmpty()) {
             ok.accept(new CatalogClient.Page(List.of(), null, Map.of(SOURCE, "available")));
@@ -103,6 +108,8 @@ public final class LabyGallery {
             CatalogClient.Page page;
             String error = null;
             try {
+                ClientSettings before = ClientSettings.get();
+                if (!before.labyModEnabled()) throw new CatalogClient.Failure(0, blockedKey(before));
                 LabySource.Hit hit = LabySource.exchange(url, "gallery", CapeHttp::labyExchange);
                 if (hit == null || hit.status() == 429) throw new CatalogClient.Failure(429, "retry");
                 if (hit.status() / 100 != 2 || hit.body() == null) throw new CatalogClient.Failure(hit.status(), "error");
@@ -114,7 +121,8 @@ public final class LabyGallery {
             CatalogClient.Page done = page;
             String message = error;
             Minecraft.getInstance().execute(() -> {
-                if (ClientSettings.get().localOnly) fail.accept(SiteApi.message("offline"));
+                ClientSettings latest = ClientSettings.get();
+                if (!latest.labyModEnabled()) fail.accept(SiteApi.message(blockedKey(latest)));
                 else if (done == null) fail.accept(message);
                 else ok.accept(done);
             });
@@ -123,20 +131,24 @@ public final class LabyGallery {
 
     /** Memory-only texture read, converted from LabyMod's cloak net into a vanilla cape atlas. */
     public static void image(CatalogClient.Item item, Consumer<byte[]> ok, Consumer<String> fail) {
-        if (ClientSettings.get().localOnly) { fail.accept(SiteApi.message("offline")); return; }
+        ClientSettings initial = ClientSettings.get();
+        if (!initial.labyModEnabled()) { fail.accept(SiteApi.message(blockedKey(initial))); return; }
         String hash = item.id().startsWith("cloak:") ? item.id().substring(6) : "";
         if (!LabySource.hashOk(hash)) { fail.accept(SiteApi.message("missing")); return; }
         if (!CapeHttp.download(() -> {
             byte[] png = null;
             try {
-                LabySource.Hit hit = LabySource.exchange(TEXTURE + hash + ".png", "gallery-texture", CapeHttp::labyExchange);
-                if (hit != null && hit.status() / 100 == 2 && hit.body() != null) png = LabySource.present(hit.body());
+                if (ClientSettings.get().labyModEnabled()) {
+                    LabySource.Hit hit = LabySource.exchange(TEXTURE + hash + ".png", "gallery-texture", CapeHttp::labyExchange);
+                    if (hit != null && hit.status() / 100 == 2 && hit.body() != null) png = LabySource.present(hit.body());
+                }
             } catch (IOException ignored) {
                 png = null;
             }
             byte[] shown = png;
             Minecraft.getInstance().execute(() -> {
-                if (ClientSettings.get().localOnly) fail.accept(SiteApi.message("offline"));
+                ClientSettings latest = ClientSettings.get();
+                if (!latest.labyModEnabled()) fail.accept(SiteApi.message(blockedKey(latest)));
                 else if (shown == null) fail.accept(SiteApi.message("image_error"));
                 else ok.accept(shown);
             });

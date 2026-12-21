@@ -112,7 +112,7 @@ public final class CapeHttp {
 
     public static ServiceIssue serviceIssue() {
         ClientSettings settings = ClientSettings.get();
-        if (settings.localOnly) return null;
+        if (!settings.capeServiceEnabled()) return null;
         String base = serviceBase(settings.baseUrl);
         var reason = HEALTH.reason(base);
         return reason == null ? null : new ServiceIssue(base, reason);
@@ -125,7 +125,7 @@ public final class CapeHttp {
 
     public static void checkService() {
         ClientSettings settings = ClientSettings.get();
-        if (settings.localOnly) return;
+        if (!settings.capeServiceEnabled()) return;
         String base = serviceBase(settings.baseUrl);
         if (base.equals(verifiedBase) || !PROBES_PENDING.add(base)) return;
         if (!execute(() -> {
@@ -168,7 +168,7 @@ public final class CapeHttp {
         }
         ASSET_ATTEMPTS.keySet().removeIf(id -> PlayerFacts.byUuid(id) == null);
         PROVIDER_ATTEMPTS.keySet().removeIf(id -> PlayerFacts.byUuid(id) == null);
-        String config = settings.baseUrl + ":" + settings.enableOptifine + settings.enableLabyMod
+        String config = settings.baseUrl + ":" + settings.enableCapeService + settings.enableOptifine + settings.enableLabyMod
                 + settings.enableMinecraftCapesMod + settings.enableCosmetica + settings.enableCloaksPlus;
         if (!config.equals(sourceConfig)) {
             sourceConfig = config;
@@ -190,9 +190,13 @@ public final class CapeHttp {
         })) REFRESH.finish();
     }
 
+    private static String serviceBlockedMessage() {
+        return message(ClientSettings.get().localOnly ? "offline" : "service_disabled");
+    }
+
     public static void gallery(String query, String style, int limit, String cursor, Consumer<GalleryPages.Page> ok, Consumer<String> fail) {
-        if (ClientSettings.get().localOnly) {
-            fail.accept(message("offline")); return;
+        if (!ClientSettings.get().capeServiceEnabled()) {
+            fail.accept(serviceBlockedMessage()); return;
         }
         if (!execute(() -> {
             try {
@@ -218,8 +222,8 @@ public final class CapeHttp {
     }
 
     private static void open(String id, Consumer<Opened> ok, Consumer<String> fail, boolean thumbnail) {
-        if (ClientSettings.get().localOnly) {
-            fail.accept(message("offline")); return;
+        if (!ClientSettings.get().capeServiceEnabled()) {
+            fail.accept(serviceBlockedMessage()); return;
         }
         Runnable request = () -> {
             try {
@@ -261,7 +265,7 @@ public final class CapeHttp {
     }
 
     public static void publish(Consumer<String> status) {
-        if (ClientSettings.get().localOnly) { status.accept(message("offline")); return; }
+        if (!ClientSettings.get().capeServiceEnabled()) { status.accept(serviceBlockedMessage()); return; }
         if (ClientSettings.get().equippedGalleryId != null) { status.accept(message("gallery_copy")); return; }
         Minecraft client = Minecraft.getInstance();
         if (client.player == null) { status.accept(message("no_player")); return; }
@@ -287,7 +291,7 @@ public final class CapeHttp {
     }
 
     public static void unpublish(Consumer<String> status) {
-        if (ClientSettings.get().localOnly) { status.accept(message("offline")); return; }
+        if (!ClientSettings.get().capeServiceEnabled()) { status.accept(serviceBlockedMessage()); return; }
         Minecraft client = Minecraft.getInstance();
         if (client.player == null) { status.accept(message("no_player")); return; }
         UUID self = client.player.getUUID();
@@ -310,7 +314,7 @@ public final class CapeHttp {
     }
 
     public static void report(String id, Consumer<String> status) {
-        if (ClientSettings.get().localOnly) { status.accept(message("offline")); return; }
+        if (!ClientSettings.get().capeServiceEnabled()) { status.accept(serviceBlockedMessage()); return; }
         if (id == null || id.isBlank()) { status.accept(message("select_report")); return; }
         if (!execute(() -> {
             try {
@@ -336,31 +340,34 @@ public final class CapeHttp {
     }
 
     private static void refresh(ClientSettings settings, List<PlayerFacts.Fact> facts) {
-        if (settings.localOnly) {
+        if (settings.localOnly || !settings.showOthers) {
             return;
         }
         // Keep legacy worn uploads as a fallback. A resolved site reference takes priority.
-        String base = settings.baseUrl;
-        int generation = SiteApi.generation();
-        List<UUID> legacy = facts.stream().map(PlayerFacts.Fact::id).filter(id -> !SiteApi.hasReference(id)).toList();
-        for (List<UUID> chunk : CatalogClient.chunks(legacy)) {
-            try {
-                String ids = String.join(",", chunk.stream().map(UUID::toString).toList());
-                Reply response = raw("GET", URI.create(serviceBase(base) + "/v1/capes?uuids=" + ids),
-                        null, false, serviceBase(base), false);
-                if (response != null && response.status / 100 == 2) {
-                    String body = response.text();
-                    Map<UUID, CapeBook.Remote> batch = batchMetadata(body);
-                    Minecraft.getInstance().execute(() -> {
-                        ClientSettings current = ClientSettings.get();
-                        if (generation != SiteApi.generation() || current.localOnly || !current.showOthers || !base.equals(current.baseUrl)) return;
-                        for (UUID id : chunk) {
-                            if (!SiteApi.hasReference(id) && !batch.containsKey(id)) CapeBook.remote(id,null);
-                        }
-                        readBatch(batch);
-                    });
-                }
-            } catch (Exception ignored) { /* Providers remain available when the service is down. */ }
+        if (settings.enableCapeService) {
+            String base = settings.baseUrl;
+            int generation = SiteApi.generation();
+            List<UUID> legacy = facts.stream().map(PlayerFacts.Fact::id).filter(id -> !SiteApi.hasReference(id)).toList();
+            for (List<UUID> chunk : CatalogClient.chunks(legacy)) {
+                if (!ClientSettings.get().capeServiceEnabled() || !ClientSettings.get().showOthers) break;
+                try {
+                    String ids = String.join(",", chunk.stream().map(UUID::toString).toList());
+                    Reply response = raw("GET", URI.create(serviceBase(base) + "/v1/capes?uuids=" + ids),
+                            null, false, serviceBase(base), false);
+                    if (response != null && response.status / 100 == 2) {
+                        String body = response.text();
+                        Map<UUID, CapeBook.Remote> batch = batchMetadata(body);
+                        Minecraft.getInstance().execute(() -> {
+                            ClientSettings current = ClientSettings.get();
+                            if (generation != SiteApi.generation() || !current.capeServiceEnabled() || !current.showOthers || !base.equals(current.baseUrl)) return;
+                            for (UUID id : chunk) {
+                                if (!SiteApi.hasReference(id) && !batch.containsKey(id)) CapeBook.remote(id,null);
+                            }
+                            readBatch(batch);
+                        });
+                    }
+                } catch (Exception ignored) { /* Providers remain available when the service is down. */ }
+            }
         }
         for (PlayerFacts.Fact fact : facts) {
             if (PlayerFacts.byUuid(fact.id()) == null) continue;
@@ -425,7 +432,7 @@ public final class CapeHttp {
 
     private static void downloadAsset(UUID uuid) {
         int generation = SiteApi.generation();
-        if (ClientSettings.get().localOnly) {
+        if (!ClientSettings.get().capeServiceEnabled()) {
             return;
         }
         try {
@@ -436,7 +443,7 @@ public final class CapeHttp {
             }
             byte[] png = response.bytes;
             Minecraft.getInstance().execute(() -> {
-                if (generation == SiteApi.generation() && !ClientSettings.get().localOnly && ClientSettings.get().showOthers && base.equals(ClientSettings.get().baseUrl)
+                if (generation == SiteApi.generation() && ClientSettings.get().capeServiceEnabled() && ClientSettings.get().showOthers && base.equals(ClientSettings.get().baseUrl)
                         && PlayerFacts.byUuid(uuid) != null && !SiteApi.hasReference(uuid))
                     CapeTextures.upload(CapeBook.textureKey(uuid), png, false, false);
             });
@@ -532,8 +539,8 @@ public final class CapeHttp {
     private static boolean login(String name, UUID uuid, String token) throws Exception {
         authNote = message("publish_signin");
         String base = ClientSettings.get().baseUrl;
-        if (ClientSettings.get().localOnly) {
-            authNote = message("publish_offline");
+        if (!ClientSettings.get().capeServiceEnabled()) {
+            authNote = ClientSettings.get().localOnly ? message("publish_offline") : message("service_disabled");
             return false;
         }
         if (Boolean.getBoolean("quarkos_capes.harness") && dev.quarkos.capes.client.harness.HarnessAuth.active()) {
@@ -594,7 +601,7 @@ public final class CapeHttp {
     }
 
     private static Reply send(CapeCalls.Kind kind, String galleryId, String query, String style, int limit, String cursor, byte[] body) throws Exception {
-        if (ClientSettings.get().localOnly) {
+        if (!ClientSettings.get().capeServiceEnabled()) {
             return null;
         }
         String base = serviceBase(ClientSettings.get().baseUrl);
@@ -608,7 +615,7 @@ public final class CapeHttp {
     }
 
     private static Reply sendBytes(CapeCalls.Kind kind, String id) throws Exception {
-        if (ClientSettings.get().localOnly) {
+        if (!ClientSettings.get().capeServiceEnabled()) {
             return null;
         }
         String base = serviceBase(ClientSettings.get().baseUrl);
@@ -630,7 +637,7 @@ public final class CapeHttp {
     }
 
     private static LabySource.Hit labyHit(String url) throws IOException {
-        if (ClientSettings.get().localOnly) {
+        if (!ClientSettings.get().labyModEnabled()) {
             return new LabySource.Hit(0, new byte[0], "", -1, -1, 0);
         }
         Request request = new Request.Builder()
@@ -683,7 +690,7 @@ public final class CapeHttp {
     }
 
     private static Reply raw(String method, URI uri, byte[] body, boolean auth, String base, boolean image) throws Exception {
-        if (ClientSettings.get().localOnly) {
+        if (ClientSettings.get().localOnly || (base != null && !ClientSettings.get().enableCapeService)) {
             return null;
         }
         Request.Builder builder = new Request.Builder()
@@ -772,7 +779,9 @@ public final class CapeHttp {
 
     private static void ensureCurrentService(String base) throws CatalogClient.Failure {
         ClientSettings settings = ClientSettings.get();
-        if (settings.localOnly || !base.equals(serviceBase(settings.baseUrl))) throw new CatalogClient.Failure(0, "offline");
+        if (!settings.capeServiceEnabled() || !base.equals(serviceBase(settings.baseUrl))) {
+            throw new CatalogClient.Failure(0, settings.localOnly ? "offline" : "service_disabled");
+        }
     }
 
     private static Reply checkedExchange(String base, Request request, boolean noRedirects, boolean image) throws CatalogClient.Failure {
