@@ -21,14 +21,11 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 *///?} else {
 import net.minecraft.client.renderer.SubmitNodeCollector;
 import net.minecraft.client.renderer.entity.state.AvatarRenderState;
-import net.minecraft.core.ClientAsset;
-import net.minecraft.world.entity.player.PlayerSkin;
 //?}
 //? if <1.21.2 {
 /*import net.minecraft.client.player.AbstractClientPlayer;
 *///?} else if <1.21.11 {
 /*import net.minecraft.client.renderer.entity.state.PlayerRenderState;
-import net.minecraft.client.resources.PlayerSkin;
 *///?}
 
 @Mixin(CapeLayer.class)
@@ -147,7 +144,9 @@ public class CapeLayerMixin {
                 state.capeFlap = CapeDraw.boundedFlap(state.capeLean, state.capeFlap, state.capeLean2, state.isFallFlying);
             }
             Identifier cape = choice.texture();
-            state.skin = new PlayerSkin(state.skin.texture(), state.skin.textureUrl(), cape, state.skin.elytraTexture(), state.skin.model(), state.skin.secure());
+            if (!cape.equals(vanilla)) {
+                state.skin = CapeBook.capeSkin(id, state.skin, cape);
+            }
             return;
         }
         int bright = preview ? 15728880 : light;
@@ -205,13 +204,9 @@ public class CapeLayerMixin {
                 state.capeFlap = CapeDraw.boundedFlap(state.capeLean, state.capeFlap, state.capeLean2, state.isFallFlying);
             }
             Identifier cape = choice.texture();
-            state.skin = new PlayerSkin(
-                    state.skin.body(),
-                    new ClientAsset.ResourceTexture(cape, cape),
-                    state.skin.elytra(),
-                    state.skin.model(),
-                    state.skin.secure()
-            );
+            if (!cape.equals(vanilla)) {
+                state.skin = CapeBook.capeSkin(id, state.skin, cape);
+            }
             return;
         }
         pose.pushPose();

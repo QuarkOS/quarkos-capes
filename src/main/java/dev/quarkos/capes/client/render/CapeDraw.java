@@ -19,6 +19,8 @@ import net.minecraft.world.entity.player.PlayerModelPart;
 import org.joml.Matrix4f;
 import org.joml.Quaternionf;
 
+import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import java.util.UUID;
 //? if <1.21.2 {
@@ -131,22 +133,241 @@ public final class CapeDraw {
     *///?}
 
     //? if <1.21.11 {
-    /*public static void emit(PoseStack pose, VertexConsumer consumer, int light, UUID id, CapeBook.Choice choice,
-                            boolean preview, float partial, float lean, float flap, float sway, boolean flying) {
-        int frame = animationFrame(choice);
-        List<CapeGeometry.Quad> quads = geometry(pose.last(), id, choice, preview, partial, frame);
-        if (quads.isEmpty()) return;
-        if (choice.kind() != CapeBook.Kind.CLOTH) {
-            float pitch = preview ? WaveCloth.REST_ANGLE_DEGREES : rigidPitch(PlayerFacts.byUuid(id), partial, lean, flap, sway, flying);
-            rotateRigid(pose, pitch, preview ? 0f : sway);
+    /*private static final class DirectClothSink implements CapeGeometry.QuadSink {
+        VertexConsumer consumer;
+        PoseStack.Pose pose;
+        int light;
+
+        @Override
+        public void accept(
+                float x0, float y0, float z0,
+                float x1, float y1, float z1,
+                float x2, float y2, float z2,
+                float x3, float y3, float z3,
+                float u0, float v0, float u1, float v1,
+                float nx, float ny, float nz
+        ) {
+            McBridge.quad(consumer, pose, light,
+                    x0, y0, z0, x1, y1, z1, x2, y2, z2, x3, y3, z3,
+                    u0, v0, u1, v1, nx, ny, nz);
         }
+    }
+
+    private static final ThreadLocal<DirectClothSink> DIRECT_CLOTH_SINK = ThreadLocal.withInitial(DirectClothSink::new);
+
+    public static void emit(PoseStack pose, VertexConsumer consumer, int light, UUID id, CapeBook.Choice choice,
+                            boolean preview, float partial, float lean, float flap, float sway, boolean flying) {
+        if (choice.kind() == CapeBook.Kind.NONE || choice.texture() == null) return;
+        int frame = animationFrame(choice);
+        if (choice.kind() == CapeBook.Kind.CLOTH) {
+            DirectClothSink sink = DIRECT_CLOTH_SINK.get();
+            sink.consumer = consumer;
+            sink.pose = pose.last();
+            sink.light = light;
+            try {
+                emitClothQuads(pose.last(), id, choice, preview, partial, frame, sink);
+            } finally {
+                sink.consumer = null;
+                sink.pose = null;
+            }
+            CapeBook.drawn(id, choice.texture(), preview, frame);
+            return;
+        }
+        List<CapeGeometry.Quad> quads = rigidGeometry(choice);
+        if (quads.isEmpty()) return;
+        float pitch = preview ? WaveCloth.REST_ANGLE_DEGREES : rigidPitch(PlayerFacts.byUuid(id), partial, lean, flap, sway, flying);
+        rotateRigid(pose, pitch, preview ? 0f : sway);
         draw(quads, pose.last(), consumer, light, id, choice, preview, frame);
     }
     *///?}
 
     //? if >=1.21.11 {
+    private static final int MAX_POOL = 256;
+    private static final int MAX_CLOTH_QUADS = 30;
+    private static final int FLOATS_PER_QUAD = 19;
+    private static final ClothDrawSlot[] CLOTH_POOL = new ClothDrawSlot[MAX_POOL];
+    private static int clothPoolSize;
+    private static final RigidDrawSlot[] RIGID_POOL = new RigidDrawSlot[MAX_POOL];
+    private static int rigidPoolSize;
+
+    static final class ClothDrawSlot implements CapeGeometry.QuadSink, SubmitNodeCollector.CustomGeometryRenderer {
+        final float[] data = new float[MAX_CLOTH_QUADS * FLOATS_PER_QUAD];
+        int quadCount;
+        int light;
+        UUID id;
+        CapeBook.Choice choice;
+        boolean preview;
+        int frame;
+
+        void init(int light, UUID id, CapeBook.Choice choice, boolean preview, int frame) {
+            this.quadCount = 0;
+            this.light = light;
+            this.id = id;
+            this.choice = choice;
+            this.preview = preview;
+            this.frame = frame;
+        }
+
+        void reset() {
+            this.quadCount = 0;
+            this.id = null;
+            this.choice = null;
+        }
+
+        @Override
+        public void accept(
+                float x0, float y0, float z0,
+                float x1, float y1, float z1,
+                float x2, float y2, float z2,
+                float x3, float y3, float z3,
+                float u0, float v0, float u1, float v1,
+                float nx, float ny, float nz
+        ) {
+            if (quadCount >= MAX_CLOTH_QUADS) return;
+            int off = quadCount * FLOATS_PER_QUAD;
+            data[off] = x0;
+            data[off + 1] = y0;
+            data[off + 2] = z0;
+            data[off + 3] = x1;
+            data[off + 4] = y1;
+            data[off + 5] = z1;
+            data[off + 6] = x2;
+            data[off + 7] = y2;
+            data[off + 8] = z2;
+            data[off + 9] = x3;
+            data[off + 10] = y3;
+            data[off + 11] = z3;
+            data[off + 12] = u0;
+            data[off + 13] = v0;
+            data[off + 14] = u1;
+            data[off + 15] = v1;
+            data[off + 16] = nx;
+            data[off + 17] = ny;
+            data[off + 18] = nz;
+            quadCount++;
+        }
+
+        List<CapeGeometry.Quad> toQuads() {
+            List<CapeGeometry.Quad> quads = new ArrayList<>(quadCount);
+            for (int i = 0, off = 0; i < quadCount; i++, off += FLOATS_PER_QUAD) {
+                quads.add(new CapeGeometry.Quad(
+                        data[off], data[off + 1], data[off + 2],
+                        data[off + 3], data[off + 4], data[off + 5],
+                        data[off + 6], data[off + 7], data[off + 8],
+                        data[off + 9], data[off + 10], data[off + 11],
+                        data[off + 12], data[off + 13], data[off + 14], data[off + 15],
+                        data[off + 16], data[off + 17], data[off + 18]
+                ));
+            }
+            return quads;
+        }
+
+        @Override
+        public void render(PoseStack.Pose entry, VertexConsumer consumer) {
+            try {
+                for (int i = 0, off = 0; i < quadCount; i++, off += FLOATS_PER_QUAD) {
+                    McBridge.quad(consumer, entry, light,
+                            data[off], data[off + 1], data[off + 2],
+                            data[off + 3], data[off + 4], data[off + 5],
+                            data[off + 6], data[off + 7], data[off + 8],
+                            data[off + 9], data[off + 10], data[off + 11],
+                            data[off + 12], data[off + 13], data[off + 14], data[off + 15],
+                            data[off + 16], data[off + 17], data[off + 18]);
+                }
+                CapeBook.drawn(id, choice.texture(), preview, frame);
+                if (DevFlags.HARNESS && !preview && !CapeRenderPass.shadow()) {
+                    dev.quarkos.capes.client.harness.CapeMotionCapture.cloth(id, toQuads());
+                }
+            } finally {
+                releaseClothSlot(this);
+            }
+        }
+    }
+
+    static final class RigidDrawSlot implements SubmitNodeCollector.CustomGeometryRenderer {
+        List<CapeGeometry.Quad> quads;
+        int light;
+        UUID id;
+        CapeBook.Choice choice;
+        boolean preview;
+        int frame;
+        float pitch;
+        float sway;
+
+        void init(List<CapeGeometry.Quad> quads, int light, UUID id, CapeBook.Choice choice,
+                  boolean preview, int frame, float pitch, float sway) {
+            this.quads = quads;
+            this.light = light;
+            this.id = id;
+            this.choice = choice;
+            this.preview = preview;
+            this.frame = frame;
+            this.pitch = pitch;
+            this.sway = sway;
+        }
+
+        void reset() {
+            this.quads = null;
+            this.id = null;
+            this.choice = null;
+        }
+
+        @Override
+        public void render(PoseStack.Pose entry, VertexConsumer consumer) {
+            try {
+                draw(quads, entry, consumer, light, id, choice, preview, frame);
+                if (DevFlags.HARNESS && !preview && !CapeRenderPass.shadow()) {
+                    dev.quarkos.capes.client.harness.CapeMotionCapture.rigid(id, choice.kind(), pitch, sway);
+                }
+            } finally {
+                releaseRigidSlot(this);
+            }
+        }
+    }
+
+    static ClothDrawSlot acquireClothSlot() {
+        synchronized (CLOTH_POOL) {
+            if (clothPoolSize > 0) {
+                ClothDrawSlot slot = CLOTH_POOL[--clothPoolSize];
+                CLOTH_POOL[clothPoolSize] = null;
+                return slot;
+            }
+        }
+        return new ClothDrawSlot();
+    }
+
+    static void releaseClothSlot(ClothDrawSlot slot) {
+        slot.reset();
+        synchronized (CLOTH_POOL) {
+            if (clothPoolSize < CLOTH_POOL.length) {
+                CLOTH_POOL[clothPoolSize++] = slot;
+            }
+        }
+    }
+
+    static RigidDrawSlot acquireRigidSlot() {
+        synchronized (RIGID_POOL) {
+            if (rigidPoolSize > 0) {
+                RigidDrawSlot slot = RIGID_POOL[--rigidPoolSize];
+                RIGID_POOL[rigidPoolSize] = null;
+                return slot;
+            }
+        }
+        return new RigidDrawSlot();
+    }
+
+    static void releaseRigidSlot(RigidDrawSlot slot) {
+        slot.reset();
+        synchronized (RIGID_POOL) {
+            if (rigidPoolSize < RIGID_POOL.length) {
+                RIGID_POOL[rigidPoolSize++] = slot;
+            }
+        }
+    }
+
     public static void submit(PoseStack pose, SubmitNodeCollector collector, int light, AvatarRenderState state,
                               UUID id, CapeBook.Choice choice, boolean preview) {
+        if (choice.kind() == CapeBook.Kind.NONE || choice.texture() == null) return;
         boolean cloth = choice.kind() == CapeBook.Kind.CLOTH;
         PlayerFacts.Fact fact = preview ? null : PlayerFacts.byUuid(id);
         float partial = preview ? 1f : McBridge.playerPartialTick();
@@ -154,22 +375,53 @@ public final class CapeDraw {
             partial = state.ageInTicks - fact.tickAge();
         }
         int frame = animationFrame(choice);
-        List<CapeGeometry.Quad> quads = geometry(pose.last(), id, choice, preview, partial, frame);
+        int drawLight = preview ? 15728880 : light;
+        if (cloth) {
+            ClothDrawSlot slot = acquireClothSlot();
+            try {
+                slot.init(drawLight, id, choice, preview, frame);
+                emitClothQuads(pose.last(), id, choice, preview, partial, frame, slot);
+                if (slot.quadCount == 0) {
+                    releaseClothSlot(slot);
+                    return;
+                }
+                collector.submitCustomGeometry(pose, McBridge.cutout(choice.texture(), choice.kind()), slot);
+            } catch (RuntimeException failure) {
+                releaseClothSlot(slot);
+                throw failure;
+            }
+            return;
+        }
+        List<CapeGeometry.Quad> quads = rigidGeometry(choice);
         if (quads.isEmpty()) return;
 
-        float pitch = preview || cloth ? WaveCloth.REST_ANGLE_DEGREES
+        float pitch = preview ? WaveCloth.REST_ANGLE_DEGREES
                 : rigidPitch(fact, partial, state.capeLean, state.capeFlap, state.capeLean2, state.isFallFlying);
         float sway = preview ? 0f : state.capeLean2;
-        if (!cloth) rotateRigid(pose, pitch, sway);
-        collector.submitCustomGeometry(pose, McBridge.cutout(choice.texture(), choice.kind()), (entry, consumer) -> {
-            draw(quads, entry, consumer, preview ? 15728880 : light, id, choice, preview, frame);
-            if (DevFlags.HARNESS && !preview && !CapeRenderPass.shadow()) {
-                if (cloth) dev.quarkos.capes.client.harness.CapeMotionCapture.cloth(id, quads);
-                else dev.quarkos.capes.client.harness.CapeMotionCapture.rigid(id, choice.kind(), pitch, sway);
-            }
-        });
+        rotateRigid(pose, pitch, sway);
+        RigidDrawSlot slot = acquireRigidSlot();
+        try {
+            slot.init(quads, drawLight, id, choice, preview, frame, pitch, sway);
+            collector.submitCustomGeometry(pose, McBridge.cutout(choice.texture(), choice.kind()), slot);
+        } catch (RuntimeException failure) {
+            releaseRigidSlot(slot);
+            throw failure;
+        }
     }
     //?}
+
+    public static void clearPools() {
+        //? if >=1.21.11 {
+        synchronized (CLOTH_POOL) {
+            Arrays.fill(CLOTH_POOL, 0, clothPoolSize, null);
+            clothPoolSize = 0;
+        }
+        synchronized (RIGID_POOL) {
+            Arrays.fill(RIGID_POOL, 0, rigidPoolSize, null);
+            rigidPoolSize = 0;
+        }
+        //?}
+    }
 
     /** Vanilla adds half of capeLean to the resting pitch. */
     public static float rigidLean(PlayerFacts.Fact fact, float vanillaLean, boolean flying, float partial) {
@@ -212,44 +464,45 @@ public final class CapeDraw {
         return choice.animate() && choice.frames() > 1 ? StripFrames.index(System.currentTimeMillis(), choice.delays()) : 0;
     }
 
-    private static List<CapeGeometry.Quad> geometry(PoseStack.Pose pose, UUID id, CapeBook.Choice choice,
-                                                    boolean preview, float partial, int frame) {
-        if (choice.kind() == CapeBook.Kind.NONE || choice.texture() == null) return List.of();
+    private static List<CapeGeometry.Quad> rigidGeometry(CapeBook.Choice choice) {
         if (choice.kind() == CapeBook.Kind.MODEL) {
             return CapeGeometry.model(choice.modelJson(), 0, 1, choice.frameWidth(), choice.frameHeight(), false);
         }
-        if (choice.kind() == CapeBook.Kind.CLOTH) {
-            WaveCloth.Settings settings = ClientSettings.get().cloth;
-            if (!preview) {
-                rememberGravity(pose, id);
-                ClothSim.markDrawn(id);
-            }
-            WaveCloth.State state;
-            WaveCloth.ClassicPose classic = null;
-            if (preview) {
-                state = PREVIEW_CLOTH.get();
-                PreviewCloth.pose(state, settings, WaveCloth.Motion.idle(System.nanoTime() / 1_000_000L));
-            } else {
-                state = ClothSim.state(id);
-                if (!smoothing && settings.movement() == WaveCloth.Movement.CLASSIC) {
-                    PlayerFacts.Fact fact = PlayerFacts.byUuid(id);
-                    WaveCloth.Motion motion = fact == null ? WaveCloth.Motion.still() : ClothSim.motion(fact);
-                    classic = WaveCloth.classic(settings, motion, state);
-                }
-            }
-            return CapeGeometry.cloth(
-                    state,
-                    settings,
-                    classic == null ? null : classic.pitch(),
-                    classic == null ? null : classic.roll(),
-                    frame,
-                    choice.frames(),
-                    choice.vertical(),
-                    settings.mesh() == WaveCloth.Mesh.BLOCKY,
-                    preview ? 1f : partial
-            );
-        }
         return FLAT;
+    }
+
+    private static void emitClothQuads(PoseStack.Pose pose, UUID id, CapeBook.Choice choice,
+                                       boolean preview, float partial, int frame, CapeGeometry.QuadSink sink) {
+        WaveCloth.Settings settings = ClientSettings.get().cloth;
+        if (!preview) {
+            rememberGravity(pose, id);
+            ClothSim.markDrawn(id);
+        }
+        WaveCloth.State state;
+        WaveCloth.ClassicPose classic = null;
+        if (preview) {
+            state = PREVIEW_CLOTH.get();
+            PreviewCloth.pose(state, settings, System.nanoTime() / 1_000_000L);
+        } else {
+            state = ClothSim.state(id);
+            if (!smoothing && settings.movement() == WaveCloth.Movement.CLASSIC) {
+                PlayerFacts.Fact fact = PlayerFacts.byUuid(id);
+                WaveCloth.Motion motion = fact == null ? WaveCloth.Motion.still() : ClothSim.motion(fact);
+                classic = WaveCloth.classic(settings, motion, state);
+            }
+        }
+        CapeGeometry.emitCloth(
+                state,
+                settings,
+                classic == null ? null : classic.pitch(),
+                classic == null ? null : classic.roll(),
+                frame,
+                choice.frames(),
+                choice.vertical(),
+                settings.mesh() == WaveCloth.Mesh.BLOCKY,
+                preview ? 1f : partial,
+                sink
+        );
     }
 
     private static void draw(List<CapeGeometry.Quad> quads, PoseStack.Pose pose, VertexConsumer consumer,

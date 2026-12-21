@@ -344,10 +344,26 @@ public final class McBridge {
                             float offsetU, float offsetV, float scaleU, float scaleV) {
         float u0 = offsetU + quad.u0() * scaleU, v0 = offsetV + quad.v0() * scaleV;
         float u1 = offsetU + quad.u1() * scaleU, v1 = offsetV + quad.v1() * scaleV;
-        vertex(consumer, pose, light, 255, quad.x0(), quad.y0(), quad.z0(), u0, v0, quad.nx(), quad.ny(), quad.nz());
-        vertex(consumer, pose, light, 255, quad.x1(), quad.y1(), quad.z1(), u0, v1, quad.nx(), quad.ny(), quad.nz());
-        vertex(consumer, pose, light, 255, quad.x2(), quad.y2(), quad.z2(), u1, v1, quad.nx(), quad.ny(), quad.nz());
-        vertex(consumer, pose, light, 255, quad.x3(), quad.y3(), quad.z3(), u1, v0, quad.nx(), quad.ny(), quad.nz());
+        quad(consumer, pose, light,
+                quad.x0(), quad.y0(), quad.z0(),
+                quad.x1(), quad.y1(), quad.z1(),
+                quad.x2(), quad.y2(), quad.z2(),
+                quad.x3(), quad.y3(), quad.z3(),
+                u0, v0, u1, v1,
+                quad.nx(), quad.ny(), quad.nz());
+    }
+
+    public static void quad(VertexConsumer consumer, PoseStack.Pose pose, int light,
+                            float x0, float y0, float z0,
+                            float x1, float y1, float z1,
+                            float x2, float y2, float z2,
+                            float x3, float y3, float z3,
+                            float u0, float v0, float u1, float v1,
+                            float nx, float ny, float nz) {
+        vertex(consumer, pose, light, 255, x0, y0, z0, u0, v0, nx, ny, nz);
+        vertex(consumer, pose, light, 255, x1, y1, z1, u0, v1, nx, ny, nz);
+        vertex(consumer, pose, light, 255, x2, y2, z2, u1, v1, nx, ny, nz);
+        vertex(consumer, pose, light, 255, x3, y3, z3, u1, v0, nx, ny, nz);
     }
 
     private static void vertex(VertexConsumer consumer, PoseStack.Pose pose, int light, int shade, float x, float y, float z, float u, float v, float nx, float ny, float nz) {

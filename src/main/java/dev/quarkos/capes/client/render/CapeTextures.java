@@ -114,6 +114,8 @@ public final class CapeTextures {
 
     public static void clear(String key) {
         CapeBook.ELYTRA_SKINS.clear();
+        CapeBook.CAPE_SKINS.clear();
+        CapeBook.clearTextureCaches();
         com.mojang.blaze3d.systems.RenderSystem.assertOnRenderThread();
         Image old = IMAGES.remove(key);
         Identifier[] frames = BOX_FRAMES.remove(key);

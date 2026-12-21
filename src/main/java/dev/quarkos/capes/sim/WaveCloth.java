@@ -122,12 +122,16 @@ public final class WaveCloth {
         final float[] leftX = new float[SEGMENTS], leftY = new float[SEGMENTS];
         final float[] rightX = new float[SEGMENTS], rightY = new float[SEGMENTS];
         final float[] pitch = new float[SEGMENTS], roll = new float[SEGMENTS];
+        long previewTick = Long.MIN_VALUE;
+        Settings previewSettings;
 
         public State() {
             reset();
         }
 
         public void reset() {
+            previewTick = Long.MIN_VALUE;
+            previewSettings = null;
             for (int i = 0; i < SEGMENTS; i++) {
                 x[i] = 0;
                 y[i] = -i;
@@ -186,6 +190,15 @@ public final class WaveCloth {
         System.arraycopy(state.z, 0, state.pz, 0, SEGMENTS);
     }
 
+    static void settleIdle(State state, Settings settings, long timeMs) {
+        state.reset();
+        shape(settings.clamped(), 0f, 0f, 0f, false, false, false, timeMs, 0f, 0f, state.pitch, state.roll);
+        followShape(state, 1f);
+        System.arraycopy(state.x, 0, state.px, 0, SEGMENTS);
+        System.arraycopy(state.y, 0, state.py, 0, SEGMENTS);
+        System.arraycopy(state.z, 0, state.pz, 0, SEGMENTS);
+    }
+
     private static void followShape(State state, float follow) {
         float x = 0f, y = 0f, z = 0f;
         pin(state);
@@ -208,26 +221,33 @@ public final class WaveCloth {
 
     /** Fills the angle of each link, measured back and sideways from a straight hang. */
     private static void shape(Settings tuned, Motion motion, float[] pitch, float[] roll) {
-        float speed = Math.abs(motion.forward);
-        float lift = REST_ANGLE_DEGREES + (targetAngleDegrees(speed) - REST_ANGLE_DEGREES) / weight(tuned, motion);
-        lift += clamp(motion.vertical * (tuned.heightMultiplier / 6f) * 16f, -18f, 12f);
-        if (motion.sneakStarted) {
+        shape(tuned, motion.forward, motion.vertical, motion.lateral, motion.underwater, motion.swimming,
+                motion.sneakStarted, motion.timeMs, motion.gravX, motion.gravZ, pitch, roll);
+    }
+
+    private static void shape(Settings tuned, float forward, float vertical, float lateral, boolean underwater,
+                              boolean swimming, boolean sneakStarted, long timeMs, float gravX, float gravZ,
+                              float[] pitch, float[] roll) {
+        float speed = Math.abs(forward);
+        float lift = REST_ANGLE_DEGREES + (targetAngleDegrees(speed) - REST_ANGLE_DEGREES) / weight(tuned, underwater);
+        lift += clamp(vertical * (tuned.heightMultiplier / 6f) * 16f, -18f, 12f);
+        if (sneakStarted) {
             lift += 8f;
         }
-        if (motion.swimming) {
+        if (swimming) {
             lift *= 0.55f;
         }
         boolean sway = tuned.movement != Movement.SIMULATION;
-        float side = sway ? motion.lateral * tuned.straveMultiplier * 25f : 0f;
+        float side = sway ? lateral * tuned.straveMultiplier * 25f : 0f;
         if (tuned.computeGravityVector) {
-            side += motion.gravX * 8f;
-            lift += motion.gravZ * 8f;
+            side += gravX * 8f;
+            lift += gravZ * 8f;
         }
         lift = clamp(lift, 0f, MAX_ANGLE_DEGREES);
         float motionRipple = 23f * clamp(speed / SPRINT_SPEED, 0f, 1f);
         float idleRipple = tuned.wind == Wind.WAVES ? 5.6f : 2.2f;
         float idleSway = sway ? (tuned.wind == Wind.WAVES ? 2f : 0.8f) : 0f;
-        double time = motion.timeMs * (motion.underwater ? 0.4 : 1.0);
+        double time = timeMs * (underwater ? 0.4 : 1.0);
         double breathingPhase = time * 0.0038;
         double motionPhase = time * 0.008;
         for (int i = 1; i < SEGMENTS; i++) {
@@ -262,8 +282,8 @@ public final class WaveCloth {
         return (float) Math.toDegrees(Math.acos(MIN_DOWN / Math.cos(Math.toRadians(rollDegrees))));
     }
 
-    private static float weight(Settings settings, Motion motion) {
-        return 0.65f + 0.35f * settings.gravity / (motion.underwater ? 250f : 25f);
+    private static float weight(Settings settings, boolean underwater) {
+        return 0.65f + 0.35f * settings.gravity / (underwater ? 250f : 25f);
     }
 
     public static void run(State state, Settings settings, Motion motion, int ticks) {
