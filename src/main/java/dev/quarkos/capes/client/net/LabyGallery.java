@@ -23,9 +23,9 @@ import java.util.function.Consumer;
  */
 public final class LabyGallery {
     public static final String SOURCE = "labymod";
-    public static final String SEARCH = "https://laby.net/api/v3/search/textures/cloak";
-    public static final String TEXTURE = "https://texture.laby.net/";
-    public static final String CREDIT = "https://laby.net/cloaks/";
+    public static final String SEARCH = NetworkHosts.LABY_CLOAK_SEARCH;
+    public static final String TEXTURE = NetworkHosts.LABY_TEXTURE_FILE;
+    public static final String CREDIT = NetworkHosts.LABY_CLOAK_CREDIT;
     public static final int PAGE = 20;
     /** Cloak uploads that copy official Minecraft event capes. Not listed (reversible: empty this set). */
     static final Set<String> HIDDEN_TAGS = Set.of("minecon", "mojang", "migrator", "vanilla cape", "optifine");

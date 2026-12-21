@@ -14,7 +14,7 @@ import java.util.Map;
  */
 public final class LabyCatalog {
     public static final String FLAG = "CAPES_DEV_CATALOG";
-    public static final String SEARCH = "https://laby.net/api/v3/search/textures/";
+    public static final String SEARCH = NetworkHosts.LABY_WEB_HOST + "/api/v3/search/textures/";
     public static final int PAGE = 36;
     private static final int MAX_PAGES = 40;
 

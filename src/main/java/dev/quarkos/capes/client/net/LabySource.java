@@ -20,9 +20,9 @@ import java.util.concurrent.ConcurrentHashMap;
  * and the ones its own pages call. Nothing is bundled. A closed gate sends no request.
  */
 public final class LabySource {
-    public static final String EQUIPPED = "https://dl.labymod.net/capes/";
-    public static final String TEXTURES = "https://laby.net/api/v3/user/";
-    public static final String TEXTURE_FILE = "https://texture.laby.net/";
+    public static final String EQUIPPED = NetworkHosts.LABY_EQUIPPED;
+    public static final String TEXTURES = NetworkHosts.LABY_USER_TEXTURES;
+    public static final String TEXTURE_FILE = NetworkHosts.LABY_TEXTURE_FILE;
     private static final long MISS_MS = 10 * 60 * 1000L;
     private static final Map<String, Gate> GATES = new ConcurrentHashMap<>();
 

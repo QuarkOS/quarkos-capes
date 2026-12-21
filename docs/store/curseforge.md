@@ -14,7 +14,7 @@ Free capes with animation, cloth physics and 3D cloaks, plus one-click wear from
 - Flat, animated frame strip, waving cloth, or 3D model cloak.
 - Tunable physics: Classic or Cloth (soft/stiff), Smooth or Blocky look, Wind on/off, gravity.
 - Live player preview on settings and Browse when the window has room.
-- Browse: search, filter, sort, preview, Wear and Unwear capes from the site.
+- Browse: defaults to reading community cloaks directly from `laby.net` and `texture.laby.net` for local try-on previews, and also lets you search, filter, sort, preview, Wear and Unwear capes from the QuarkOS Capes site.
 - Online players with Show others enabled can see website-worn and published capes. LabyMod wearing references also require that source switch. Local samples and edits stay local until shared.
 - Optional read-only sources: OptiFine, LabyMod, MinecraftCapes, Cosmetica, Cloaks+.
 - Link a website account with a code. Share a cape to the gallery.
