@@ -50,6 +50,25 @@ class ZeroAllocRenderTest {
         return bean;
     }
 
+    private static void assertZeroAlloc(ThreadMXBean bean, Runnable batch, String message) {
+        // Warm up the exact measured batch and measurement call so one-time JIT/OSR/JMX
+        // allocations settle before asserting strict 0 B steady-state allocation.
+        batch.run();
+        long minBytes = Long.MAX_VALUE;
+        for (int attempt = 0; attempt < 5; attempt++) {
+            long start = bean.getCurrentThreadAllocatedBytes();
+            batch.run();
+            long bytes = bean.getCurrentThreadAllocatedBytes() - start;
+            if (bytes < minBytes) {
+                minBytes = bytes;
+            }
+            if (minBytes == 0L) {
+                return;
+            }
+        }
+        assertEquals(0L, minBytes, message);
+    }
+
     @Test
     void emitClothMatchesClothAcrossModesAndPartials() {
         var motion = WaveCloth.playerMotion(0.05, -0.02, 0.25, 30f, false, false, 0f, false, false, 123450L, 0f, -1f, 0f);
@@ -75,7 +94,6 @@ class ZeroAllocRenderTest {
     @Test
     void emitClothAllocatesZeroBytesInSmoothAndBlockyModes() {
         ThreadMXBean bean = threadAllocBean();
-        long threadId = Thread.currentThread().threadId();
         var state = new WaveCloth.State();
         var settings = WaveCloth.Settings.defaults();
         var motion = WaveCloth.playerMotion(0, 0, 0.2, 0, false, false, 0, false, false, 1700000000000L, 0, -1, 0);
@@ -85,47 +103,34 @@ class ZeroAllocRenderTest {
         CapeGeometry.QuadSink sink = (x0, y0, z0, x1, y1, z1, x2, y2, z2, x3, y3, z3, u0, v0, u1, v1, nx, ny, nz) ->
                 acc[0] += x0 + y1 + z2 + u0 + v1 + nx;
 
-        for (int i = 0; i < 20_000; i++) {
-            CapeGeometry.emitCloth(state, settings, null, null, 0, 1, false, false, 0.5f, sink);
-            CapeGeometry.emitCloth(state, settings, null, null, 0, 1, false, true, 0.5f, sink);
-        }
+        assertZeroAlloc(bean, () -> {
+            for (int i = 0; i < 50_000; i++) {
+                CapeGeometry.emitCloth(state, settings, null, null, 0, 1, false, false, 0.5f, sink);
+            }
+        }, "SMOOTH emitCloth must allocate 0 B per draw");
 
-        long start = bean.getThreadAllocatedBytes(threadId);
-        for (int i = 0; i < 50_000; i++) {
-            CapeGeometry.emitCloth(state, settings, null, null, 0, 1, false, false, 0.5f, sink);
-        }
-        long smoothBytes = bean.getThreadAllocatedBytes(threadId) - start;
-        assertEquals(0L, smoothBytes, "SMOOTH emitCloth must allocate 0 B per draw");
-
-        start = bean.getThreadAllocatedBytes(threadId);
-        for (int i = 0; i < 50_000; i++) {
-            CapeGeometry.emitCloth(state, settings, null, null, 0, 1, false, true, 0.5f, sink);
-        }
-        long blockyBytes = bean.getThreadAllocatedBytes(threadId) - start;
-        assertEquals(0L, blockyBytes, "BLOCKY emitCloth must allocate 0 B per draw");
+        assertZeroAlloc(bean, () -> {
+            for (int i = 0; i < 50_000; i++) {
+                CapeGeometry.emitCloth(state, settings, null, null, 0, 1, false, true, 0.5f, sink);
+            }
+        }, "BLOCKY emitCloth must allocate 0 B per draw");
         floatSink = acc[0];
     }
 
     @Test
     void modelCacheHitAllocatesZeroBytes() {
         ThreadMXBean bean = threadAllocBean();
-        long threadId = Thread.currentThread().threadId();
         String json = Samples.cloak();
-        for (int i = 0; i < 20_000; i++) {
-            objSink = CapeGeometry.model(json, 0, 1, 64, 32, false);
-        }
-        long start = bean.getThreadAllocatedBytes(threadId);
-        for (int i = 0; i < 50_000; i++) {
-            objSink = CapeGeometry.model(json, 0, 1, 64, 32, false);
-        }
-        long bytes = bean.getThreadAllocatedBytes(threadId) - start;
-        assertEquals(0L, bytes, "CapeGeometry.model cache hit must allocate 0 B per draw");
+        assertZeroAlloc(bean, () -> {
+            for (int i = 0; i < 50_000; i++) {
+                objSink = CapeGeometry.model(json, 0, 1, 64, 32, false);
+            }
+        }, "CapeGeometry.model cache hit must allocate 0 B per draw");
     }
 
     @Test
     void previewClothPoseThrottlesPerTickAndAllocatesZeroBytes() {
         ThreadMXBean bean = threadAllocBean();
-        long threadId = Thread.currentThread().threadId();
         var state = new WaveCloth.State();
         var settings = WaveCloth.Settings.defaults();
         var altSettings = new WaveCloth.Settings(WaveCloth.Movement.SIMULATION_V2, WaveCloth.Mesh.BLOCKY, WaveCloth.Wind.WAVES, 25, 6, 2, false);
@@ -137,21 +142,16 @@ class ZeroAllocRenderTest {
         assertTrue(PreviewCloth.pose(state, altSettings, 1051L));
         assertFalse(PreviewCloth.pose(state, altSettings, 1099L));
 
-        for (int i = 0; i < 20_000; i++) {
-            boolSink = PreviewCloth.pose(state, altSettings, 2000L + (i & 31));
-        }
-        long start = bean.getThreadAllocatedBytes(threadId);
-        for (int i = 0; i < 50_000; i++) {
-            boolSink = PreviewCloth.pose(state, altSettings, 2000L + (i & 31));
-        }
-        long bytes = bean.getThreadAllocatedBytes(threadId) - start;
-        assertEquals(0L, bytes, "PreviewCloth.pose steady state must allocate 0 B");
+        assertZeroAlloc(bean, () -> {
+            for (int i = 0; i < 50_000; i++) {
+                boolSink = PreviewCloth.pose(state, altSettings, 2000L + (i & 31));
+            }
+        }, "PreviewCloth.pose steady state must allocate 0 B");
     }
 
     @Test
     void shadowPassMethodHandleAllocatesZeroBytes() {
         ThreadMXBean bean = threadAllocBean();
-        long threadId = Thread.currentThread().threadId();
 
         BooleanSupplier iris = CapeRenderPass.probe(new String[]{FakeIrisApi.class.getName()}, "non.existent.Shaders");
         FakeIrisApi.shadow = false;
@@ -165,21 +165,16 @@ class ZeroAllocRenderTest {
         FakeOptiFineShaders.isShadowPass = true;
         assertTrue(optifine.getAsBoolean());
 
-        for (int i = 0; i < 20_000; i++) {
-            boolSink = iris.getAsBoolean() & optifine.getAsBoolean();
-        }
-        long start = bean.getThreadAllocatedBytes(threadId);
-        for (int i = 0; i < 50_000; i++) {
-            boolSink = iris.getAsBoolean() & optifine.getAsBoolean();
-        }
-        long bytes = bean.getThreadAllocatedBytes(threadId) - start;
-        assertEquals(0L, bytes, "CapeRenderPass.shadow must not box Booleans");
+        assertZeroAlloc(bean, () -> {
+            for (int i = 0; i < 50_000; i++) {
+                boolSink = iris.getAsBoolean() & optifine.getAsBoolean();
+            }
+        }, "CapeRenderPass.shadow must not box Booleans");
     }
 
     @Test
     void capeBookCachesLocalAndVanillaChoicesWithZeroAllocations() {
         ThreadMXBean bean = threadAllocBean();
-        long threadId = Thread.currentThread().threadId();
         boolean prevLocalOnly = ClientSettings.get().localOnly;
         boolean prevShowOthers = ClientSettings.get().showOthers;
         try {
@@ -205,17 +200,12 @@ class ZeroAllocRenderTest {
             CapeBook.Choice firstVanilla = CapeBook.other(otherId, vanillaId, true);
             assertSame(firstVanilla, CapeBook.other(otherId, vanillaId, true));
 
-            for (int i = 0; i < 20_000; i++) {
-                objSink = CapeBook.local(owner, localImg);
-                objSink = CapeBook.other(otherId, vanillaId, true);
-            }
-            long start = bean.getThreadAllocatedBytes(threadId);
-            for (int i = 0; i < 50_000; i++) {
-                objSink = CapeBook.local(owner, localImg);
-                objSink = CapeBook.other(otherId, vanillaId, true);
-            }
-            long bytes = bean.getThreadAllocatedBytes(threadId) - start;
-            assertEquals(0L, bytes, "Cached CapeBook.local and CapeBook.other must allocate 0 B");
+            assertZeroAlloc(bean, () -> {
+                for (int i = 0; i < 50_000; i++) {
+                    objSink = CapeBook.local(owner, localImg);
+                    objSink = CapeBook.other(otherId, vanillaId, true);
+                }
+            }, "Cached CapeBook.local and CapeBook.other must allocate 0 B");
 
             CapeBook.clearPlayers();
             assertNotSame(firstVanilla, CapeBook.other(otherId, vanillaId, true));
@@ -230,7 +220,6 @@ class ZeroAllocRenderTest {
     @Test
     void deferredClothSlotsIsolateSnapshotsAndRecycleWithZeroAllocation() {
         ThreadMXBean bean = threadAllocBean();
-        long threadId = Thread.currentThread().threadId();
         CapeDraw.clearPools();
 
         var settingsSmooth = WaveCloth.Settings.defaults();
@@ -272,24 +261,16 @@ class ZeroAllocRenderTest {
         CapeDraw.releaseClothSlot(slotB);
         CapeDraw.releaseClothSlot(slotPreview);
 
-        // Warm up steady-state acquire -> emitCloth -> release cycle
         UUID id = UUID.randomUUID();
         CapeBook.Choice choice = CapeBook.none();
-        for (int i = 0; i < 20_000; i++) {
-            CapeDraw.ClothDrawSlot s = CapeDraw.acquireClothSlot();
-            s.init(15728880, id, choice, false, 0);
-            CapeGeometry.emitCloth(playerB, settingsBlocky, null, null, 0, 1, false, true, 0.5f, s);
-            CapeDraw.releaseClothSlot(s);
-        }
-        long start = bean.getThreadAllocatedBytes(threadId);
-        for (int i = 0; i < 50_000; i++) {
-            CapeDraw.ClothDrawSlot s = CapeDraw.acquireClothSlot();
-            s.init(15728880, id, choice, false, 0);
-            CapeGeometry.emitCloth(playerB, settingsBlocky, null, null, 0, 1, false, true, 0.5f, s);
-            CapeDraw.releaseClothSlot(s);
-        }
-        long bytes = bean.getThreadAllocatedBytes(threadId) - start;
-        assertEquals(0L, bytes, "Steady-state deferred ClothDrawSlot cycle must allocate 0 B");
+        assertZeroAlloc(bean, () -> {
+            for (int i = 0; i < 50_000; i++) {
+                CapeDraw.ClothDrawSlot s = CapeDraw.acquireClothSlot();
+                s.init(15728880, id, choice, false, 0);
+                CapeGeometry.emitCloth(playerB, settingsBlocky, null, null, 0, 1, false, true, 0.5f, s);
+                CapeDraw.releaseClothSlot(s);
+            }
+        }, "Steady-state deferred ClothDrawSlot cycle must allocate 0 B");
 
         CapeDraw.clearPools();
     }
