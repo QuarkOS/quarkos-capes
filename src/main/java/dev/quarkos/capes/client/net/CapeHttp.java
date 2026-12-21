@@ -46,17 +46,24 @@ public final class CapeHttp {
             2, 2, 0L, TimeUnit.MILLISECONDS, new java.util.concurrent.ArrayBlockingQueue<>(128), task -> {
         Thread thread = new Thread(task, "quarkos-capes-download"); thread.setDaemon(true); return thread;
     }, new java.util.concurrent.ThreadPoolExecutor.AbortPolicy());
+    private static final int MAX_REDIRECTS = 4;
     private static final OkHttpClient HTTP = new OkHttpClient.Builder()
             .connectTimeout(3, TimeUnit.SECONDS)
             .callTimeout(8, TimeUnit.SECONDS)
             .readTimeout(8, TimeUnit.SECONDS)
             .writeTimeout(8, TimeUnit.SECONDS)
-            .followRedirects(true)
+            .followRedirects(false)
+            .followSslRedirects(false)
+            .addInterceptor(OutboundGuard.interceptor(CapeHttp::countRequest))
             // HTTP/1.1 only: an HTTP/2 connection to the HTTPS service keeps a non-daemon OkHttp writer thread
             // alive, which trips the client shutdown watchdog on quit (seen on 26.3 against api.emilioschwaiger.com).
             .protocols(List.of(okhttp3.Protocol.HTTP_1_1))
             .build();
-    private static final OkHttpClient PRIVATE_HTTP = HTTP.newBuilder().followRedirects(false).followSslRedirects(false).build();
+    private static final OkHttpClient PRIVATE_HTTP = HTTP.newBuilder()
+            .dispatcher(new okhttp3.Dispatcher())
+            .followRedirects(false)
+            .followSslRedirects(false)
+            .build();
     private static final org.slf4j.Logger LOGGER = org.slf4j.LoggerFactory.getLogger("quarkos_capes");
     private static final java.util.Set<String> WARNED = java.util.concurrent.ConcurrentHashMap.newKeySet();
     private static final java.util.Set<String> WARNED_INSECURE = java.util.concurrent.ConcurrentHashMap.newKeySet();
@@ -80,6 +87,11 @@ public final class CapeHttp {
     }
 
     private CapeHttp() {
+    }
+
+    public static void cancelAll() {
+        HTTP.dispatcher().cancelAll();
+        PRIVATE_HTTP.dispatcher().cancelAll();
     }
 
     public static boolean execute(Runnable task) {
@@ -329,7 +341,7 @@ public final class CapeHttp {
     public record Opened(GalleryPages.Detail detail, byte[] png) {
     }
 
-    private record Reply(int status, byte[] bytes, String contentType, String etag, String retryAfter) {
+    record Reply(int status, byte[] bytes, String contentType, String etag, String retryAfter) {
         String text() {
             return new String(bytes, StandardCharsets.UTF_8);
         }
@@ -629,21 +641,21 @@ public final class CapeHttp {
         return labyHit(url);
     }
 
-    private static LabySource.Hit labyHit(String url) throws IOException {
-        if (ClientSettings.get().localOnly) {
-            return new LabySource.Hit(0, new byte[0], "", -1, -1, 0);
+    static LabySource.Hit labyHit(String url) throws IOException {
+        Request request;
+        try {
+            request = new Request.Builder()
+                    .url(url)
+                    .header("User-Agent", CapeCalls.USER_AGENT)
+                    .header("Accept", "image/png, application/json")
+                    .get()
+                    .build();
+        } catch (IllegalArgumentException invalid) {
+            OutboundGuard.checkOnline();
+            throw new OutboundGuard.BlockedRequestException("invalid outbound URL");
         }
-        Request request = new Request.Builder()
-                .url(url)
-                .header("User-Agent", CapeCalls.USER_AGENT)
-                .header("Accept", "image/png, application/json")
-                .get()
-                .build();
-        countRequest();
-        try (Response response = HTTP.newCall(request).execute()) {
-            ResponseBody responseBody = response.body();
-            byte[] bytes = responseBody == null ? new byte[0] : responseBody.byteStream().readNBytes(8 * 1024 * 1024 + 1);
-            if (bytes.length > 8 * 1024 * 1024) throw new IOException("response too large");
+        try (Response response = executeGuarded(request, false)) {
+            byte[] bytes = readBody(response);
             return new LabySource.Hit(
                     response.code(),
                     bytes,
@@ -711,15 +723,68 @@ public final class CapeHttp {
 
     private static synchronized void countRequest() { sent++; }
 
-    private static Reply exchange(Request request, boolean noRedirects) throws IOException {
-        countRequest();
-        try (Response response = (noRedirects ? PRIVATE_HTTP : HTTP).newCall(request).execute()) {
-            ResponseBody responseBody = response.body();
-            if (responseBody != null && responseBody.contentLength() > 8 * 1024 * 1024) throw new IOException("response too large");
-            byte[] bytes = responseBody == null ? new byte[0] : responseBody.byteStream().readNBytes(8 * 1024 * 1024 + 1);
-            if (bytes.length > 8 * 1024 * 1024) throw new IOException("response too large");
+    static Reply exchange(Request request, boolean noRedirects) throws IOException {
+        try (Response response = executeGuarded(request, noRedirects)) {
+            byte[] bytes = readBody(response);
             return new Reply(response.code(), bytes, response.header("Content-Type", ""), response.header("ETag"), response.header("Retry-After"));
         }
+    }
+
+    static Response executeGuarded(Request request, boolean noRedirects) throws IOException {
+        if (noRedirects || !"GET".equals(request.method())) {
+            return PRIVATE_HTTP.newCall(request).execute();
+        }
+        Request current = request;
+        int hops = 0;
+        while (true) {
+            Response response = HTTP.newCall(current).execute();
+            if (!isRedirect(response.code())) {
+                return response;
+            }
+            String location = response.header("Location");
+            if (location == null || location.isBlank()) {
+                return response;
+            }
+            try {
+                if (hops >= MAX_REDIRECTS) {
+                    throw new IOException("too many redirects");
+                }
+                okhttp3.HttpUrl nextUrl = current.url().resolve(location);
+                if (nextUrl == null) {
+                    OutboundGuard.checkOnline();
+                    throw new OutboundGuard.BlockedRequestException("invalid redirect target");
+                }
+                OutboundGuard.check(nextUrl);
+                current = nextRedirectRequest(current, nextUrl);
+                hops++;
+            } finally {
+                response.close();
+            }
+        }
+    }
+
+    static Request nextRedirectRequest(Request current, okhttp3.HttpUrl nextUrl) {
+        Request.Builder nextBuilder = current.newBuilder().url(nextUrl);
+        if (!ServiceUrl.sameOrigin(current.url().toString(), nextUrl.toString())) {
+            nextBuilder.removeHeader("Authorization");
+        }
+        return nextBuilder.build();
+    }
+
+    private static boolean isRedirect(int status) {
+        return status == 301 || status == 302 || status == 303 || status == 307 || status == 308;
+    }
+
+    private static byte[] readBody(Response response) throws IOException {
+        ResponseBody responseBody = response.body();
+        if (responseBody != null && responseBody.contentLength() > 8 * 1024 * 1024) {
+            throw new IOException("response too large");
+        }
+        byte[] bytes = responseBody == null ? new byte[0] : responseBody.byteStream().readNBytes(8 * 1024 * 1024 + 1);
+        if (bytes.length > 8 * 1024 * 1024) {
+            throw new IOException("response too large");
+        }
+        return bytes;
     }
 
     private static Reply externalExchange(Request request, boolean noRedirects) throws IOException {
@@ -733,6 +798,8 @@ public final class CapeHttp {
                 EXTERNAL.success(origin, before);
             }
             return reply;
+        } catch (OutboundGuard.OfflineException offline) {
+            throw offline;
         } catch (IOException error) {
             EXTERNAL.failed(origin, ServiceResponse.transportFailure(error), null, false);
             throw error;
@@ -780,10 +847,12 @@ public final class CapeHttp {
         Reply reply;
         try {
             reply = exchange(request, noRedirects);
+        } catch (OutboundGuard.OfflineException offline) {
+            throw new CatalogClient.Failure(0, "offline");
         } catch (IOException error) {
             throw unavailable(base, request.method(), path, ServiceResponse.transportFailure(error), 0, null);
         }
-        var reason = ServiceResponse.classify(request.method(), path, reply.status, reply.contentType,
+        var reason = ServiceResponse.classify(base, request.method(), path, reply.status, reply.contentType,
                 reply.bytes, image, request.header("If-None-Match") != null);
         if (reason == null && image && reply.status / 100 == 2) {
             try {
@@ -819,6 +888,9 @@ public final class CapeHttp {
     public static byte[] siteImage(String configuredBase, String url) throws Exception {
         String base = serviceBase(configuredBase);
         ensureCurrentService(base);
+        if (!OutboundGuard.validTextureUrl(url, base)) {
+            throw new CatalogClient.Failure(0, "image_error");
+        }
         URI uri = URI.create(url);
         boolean serviceAsset = ServiceUrl.sameOrigin(url, base);
         Reply response = raw("GET", uri, null, false, serviceAsset ? base : null, true);

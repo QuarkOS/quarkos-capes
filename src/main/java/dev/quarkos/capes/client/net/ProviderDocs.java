@@ -16,7 +16,7 @@ public final class ProviderDocs {
         if ("minecraftcapes".equals(provider)) {
             Map<String, Object> root = JsonValues.object(JsonValues.parse(body));
             Object url = root.get("cape_url");
-            if (!(url instanceof String s) || s.isBlank()) {
+            if (!(url instanceof String s) || !OutboundGuard.validProviderAssetUrl(provider, s)) {
                 return null;
             }
             boolean animated = root.get("animated_cape_url") instanceof String extra && !extra.isBlank();
@@ -31,7 +31,7 @@ public final class ProviderDocs {
             @SuppressWarnings("unchecked")
             Map<String, Object> map = (Map<String, Object>) raw;
             Object url = map.get("texture");
-            if (!(url instanceof String s) || s.isBlank()) {
+            if (!(url instanceof String s) || !OutboundGuard.validProviderAssetUrl(provider, s)) {
                 return null;
             }
             int frames = map.get("frames") instanceof Long n ? n.intValue() : 1;

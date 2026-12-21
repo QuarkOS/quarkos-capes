@@ -51,7 +51,7 @@ class CatalogClientTest {
         AtomicInteger calls=new AtomicInteger();String body=fixture("catalog");
         var client=new CatalogClient((m,u,b,e,p)-> { if(calls.getAndIncrement()==0) { assertNull(e);return reply(200,body,"\"hash\""); }
             assertEquals("\"hash\"",e);return reply(304,"",null); });
-        var a=client.request("http://local","GET","/v1/catalog",null,null);var b=client.request("http://local","GET","/v1/catalog",null,null);
+        var a=client.request("https://capes.example.org","GET","/v1/catalog",null,null);var b=client.request("https://capes.example.org","GET","/v1/catalog",null,null);
         assertEquals(a.text(),b.text());assertEquals(2,calls.get());
     }
     @Test void cachesAreSeparatedByOriginAndBearer() throws Exception {
