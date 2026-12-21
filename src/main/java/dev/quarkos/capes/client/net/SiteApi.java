@@ -11,6 +11,7 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.network.chat.Component;
 import java.util.*;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Consumer;
 
 /** Minecraft adapter. Metadata uses the service pool; images use the bounded download pool. */
@@ -19,10 +20,10 @@ public final class SiteApi {
     private static final Set<String> PENDING = ConcurrentHashMap.newKeySet();
     private static final Map<UUID, String> REMOTE = new ConcurrentHashMap<>();
     private static final Map<UUID, String> PENDING_IMAGES = new ConcurrentHashMap<>();
-    private static volatile int remoteGeneration;
-    public static int generation() { return remoteGeneration; }
+    private static final AtomicInteger remoteGeneration = new AtomicInteger();
+    public static int generation() { return remoteGeneration.get(); }
     private static int tick;
-    private static String config = "";
+    private static volatile String config = "";
     private static volatile String lastError = "No HTTP error recorded; waiting for UI/render observation";
     public static String lastError() { return lastError; }
     private static String failure(Exception error) {
@@ -125,20 +126,35 @@ public final class SiteApi {
             } catch (Exception e) { Minecraft.getInstance().execute(() -> fail.accept(failure(e))); }
         })) fail.accept(message("busy"));
     }
+    public static void goOffline() {
+        REMOTE.clear();
+        PENDING_IMAGES.clear();
+        PENDING.clear();
+        remoteGeneration.incrementAndGet();
+        config = "";
+        Minecraft client = Minecraft.getInstance();
+        if (client != null) {
+            if (client.isSameThread()) CapeBook.clearPlayers();
+            else client.execute(CapeBook::clearPlayers);
+        } else {
+            CapeBook.clearPlayersHeadless();
+        }
+    }
+
     public static void tick(Minecraft client) {
-        if (world != client.level) { world = client.level; REMOTE.clear(); PENDING_IMAGES.clear(); remoteGeneration++; tick = 0; }
+        if (world != client.level) { world = client.level; REMOTE.clear(); PENDING_IMAGES.clear(); remoteGeneration.incrementAndGet(); tick = 0; }
         REMOTE.keySet().removeIf(id -> PlayerFacts.byUuid(id) == null);
         PENDING_IMAGES.keySet().removeIf(id -> PlayerFacts.byUuid(id) == null);
         ClientSettings s = ClientSettings.get();
         String now = s.baseUrl + s.localOnly + s.showOthers + s.enableLabyMod;
-        if (!now.equals(config)) { config = now; tick = 0; REMOTE.clear(); PENDING_IMAGES.clear(); remoteGeneration++; CapeBook.clearPlayers(); }
+        if (!now.equals(config)) { config = now; tick = 0; REMOTE.clear(); PENDING_IMAGES.clear(); remoteGeneration.incrementAndGet(); CapeBook.clearPlayers(); }
         if (client.level == null || s.localOnly || !s.showOthers || tick++ % 600 != 0) return;
         List<UUID> ids = new ArrayList<>();
         for (var player : client.level.players()) if (player != client.player) ids.add(player.getUUID());
         for (List<UUID> chunk : CatalogClient.chunks(ids)) poll(chunk);
     }
     public static void poll(List<UUID> ids) {
-        int request = remoteGeneration;
+        int request = remoteGeneration.get();
         String base = ClientSettings.get().baseUrl;
         String path = "/v1/players/wearing?uuids=" + String.join(",",ids.stream().map(UUID::toString).toList());
         if (!PENDING.add(path)) return;
@@ -146,7 +162,7 @@ public final class SiteApi {
             try { return CatalogClient.players(CLIENT.request(base,"GET",path,null,null).text()); }
             finally { PENDING.remove(path); }
         }, players -> {
-            if (request == remoteGeneration) for (UUID id : ids) if (players.containsKey(id)) remote(id, players.get(id));
+            if (request == remoteGeneration.get()) for (UUID id : ids) if (players.containsKey(id)) remote(id, players.get(id));
         }, ignored -> PENDING.remove(path));
     }
     private static void remote(UUID id, CatalogClient.Item item) {
@@ -162,9 +178,9 @@ public final class SiteApi {
                 + "/" + Arrays.toString(item.delays()) + "/" + item.modelJson() + "/" + item.verticalStrip();
         if (identity.equals(REMOTE.get(id)) && CapeBook.remote(id)!=null && CapeTextures.get(CapeBook.textureKey(id))!=null) return;
         if (identity.equals(PENDING_IMAGES.put(id, identity))) return;
-        int request = remoteGeneration;
+        int request = remoteGeneration.get();
         image(item, png -> {
-            if (request != remoteGeneration || !PENDING_IMAGES.remove(id, identity)) return;
+            if (request != remoteGeneration.get() || !PENDING_IMAGES.remove(id, identity)) return;
             ClientSettings latest = ClientSettings.get();
             if (PlayerFacts.byUuid(id) == null || !latest.showOthers || latest.localOnly || (item.source().equals("labymod") && !latest.enableLabyMod)) return;
             OwnerCape cape = owner(item,png);
@@ -172,6 +188,6 @@ public final class SiteApi {
             if (texture == null) return;
             CapeBook.remote(id,new CapeBook.Remote(cape.style,cape.animateFrames,cape.frameCount,cape.frameWidth,cape.frameHeight,cape.frameDelayMs,cape.modelJson,"accepted"));
             CapeBook.remoteSource(id,item.source()); REMOTE.put(id,identity);
-        }, ignored -> { if (request == remoteGeneration) PENDING_IMAGES.remove(id, identity); });
+        }, ignored -> { if (request == remoteGeneration.get()) PENDING_IMAGES.remove(id, identity); });
     }
 }
