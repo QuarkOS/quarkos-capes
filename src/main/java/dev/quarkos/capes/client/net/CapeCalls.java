@@ -55,7 +55,7 @@ public final class CapeCalls {
     }
 
     public static final List<String> PROVIDERS = List.of(
-            "optifine", "labymod", "minecraftcapes", "cosmetica", "cloaksplus");
+            "optifine", "labymod", "minecraftcapes", "cosmetica");
 
     public static List<Planned> plan(boolean localOnly, Kind kind, String base, String name, UUID uuid, String provider) {
         return plan(localOnly, kind, base, name, uuid, provider, null, "", "", 12, "");
@@ -146,11 +146,10 @@ public final class CapeCalls {
     private static String providerUrl(String provider, String name, UUID uuid, String raw, String dashed) {
         String safeName = URLEncoder.encode(name == null ? "" : name, StandardCharsets.UTF_8);
         return switch (provider) {
-            case "optifine" -> "http://s.optifine.net/capes/" + safeName + ".png";
+            case "optifine" -> "https://s.optifine.net/capes/" + safeName + ".png";
             case "labymod" -> "https://dl.labymod.net/capes/" + dashed;
             case "minecraftcapes" -> "https://api.minecraftcapes.net/profile/" + raw;
             case "cosmetica" -> "https://api.cosmetica.cc/users/" + dashed + "/cape";
-            case "cloaksplus" -> "http://161.35.130.99/capes/" + safeName + ".png";
             default -> throw new IllegalArgumentException("unknown provider");
         };
     }
