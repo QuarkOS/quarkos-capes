@@ -3,6 +3,7 @@ package dev.quarkos.capes.client.screen.ui;
 import dev.quarkos.capes.client.McBridge;
 import dev.quarkos.capes.client.local.OwnerCape;
 import dev.quarkos.capes.client.render.CapeBook;
+import dev.quarkos.capes.client.render.CapeDraw;
 import dev.quarkos.capes.client.screen.ui.CapeGridLayout.Rect;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphics;
@@ -49,6 +50,7 @@ final class CapePreview extends AbstractWidget {
     static void clearDraft() {
         CapeBook.preview = false;
         CapeBook.draft = null;
+        CapeDraw.clearPreview();
     }
 
     //? if >=1.21.9 {
