@@ -22,7 +22,6 @@ public final class ClientSettings {
     public boolean enableLabyMod;
     public boolean enableMinecraftCapesMod;
     public boolean enableCosmetica;
-    public boolean enableCloaksPlus;
     public boolean enableElytraTexture = true;
     public WaveCloth.Settings cloth = WaveCloth.Settings.defaults();
     public String equippedGalleryId;
@@ -47,7 +46,6 @@ public final class ClientSettings {
                 settings.enableLabyMod = bool(root, "enableLabyMod", false);
                 settings.enableMinecraftCapesMod = bool(root, "enableMinecraftCapesMod", false);
                 settings.enableCosmetica = bool(root, "enableCosmetica", false);
-                settings.enableCloaksPlus = bool(root, "enableCloaksPlus", false);
                 settings.enableElytraTexture = bool(root, "enableElytraTexture", true);
                 settings.equippedGalleryId = root.get("equippedGalleryId") instanceof String id ? id : null;
                 settings.cloth = new WaveCloth.Settings(
@@ -80,7 +78,6 @@ public final class ClientSettings {
         root.put("enableLabyMod", enableLabyMod);
         root.put("enableMinecraftCapesMod", enableMinecraftCapesMod);
         root.put("enableCosmetica", enableCosmetica);
-        root.put("enableCloaksPlus", enableCloaksPlus);
         root.put("enableElytraTexture", enableElytraTexture);
         root.put("windMode", cloth.wind().name().toLowerCase());
         root.put("capeStyle", cloth.mesh().name().toLowerCase());
@@ -99,7 +96,6 @@ public final class ClientSettings {
             case "labymod" -> enableLabyMod;
             case "minecraftcapes" -> enableMinecraftCapesMod;
             case "cosmetica" -> enableCosmetica;
-            case "cloaksplus" -> enableCloaksPlus;
             default -> false;
         };
     }

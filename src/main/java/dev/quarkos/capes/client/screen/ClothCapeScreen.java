@@ -44,7 +44,12 @@ final class ClothCapeScreen {
     static boolean isOpen(Screen screen) { return screen != null && screen == current; }
 
     static void tick(Screen screen) {
-        if (isOpen(screen)) currentEdits.apply();
+        if (isOpen(screen)) {
+            currentEdits.apply();
+        } else if (current != null || currentEdits != null) {
+            current = null;
+            currentEdits = null;
+        }
     }
 
     static Screen create(Screen parent, CapeScreens.SettingsTab tab) {
