@@ -145,12 +145,13 @@ class CatalogClientTest {
     @Test void invalidServiceUrlsKeepLastValidSetting() {
         var settings = dev.quarkos.capes.client.local.ClientSettings.get(); String previous = settings.baseUrl;
         try {
-            for (String value : List.of("", "http://", "garbage", "file:///etc/config", "ftp://service.test", "https://user:secret@service.test", "https://service.test?x=1", "https://service.test/#fragment", "http://service.test:70000")) {
+            for (String value : List.of("", "http://", "garbage", "file:///etc/config", "ftp://service.test", "http://service.test", "http://service.test/api", "https://user:secret@service.test", "https://service.test?x=1", "https://service.test/#fragment", "http://service.test:70000")) {
                 dev.quarkos.capes.client.screen.CapeBoard.baseUrl(value);
                 assertEquals(previous, settings.baseUrl, value);
             }
             dev.quarkos.capes.client.screen.CapeBoard.baseUrl(" https://service.test/api ");
             assertEquals("https://service.test/api", settings.baseUrl);
+            assertTrue(dev.quarkos.capes.client.net.ServiceUrl.valid("http://localhost:8787"));
             assertTrue(dev.quarkos.capes.client.net.ServiceUrl.valid("http://127.0.0.1:8787"));
             assertTrue(dev.quarkos.capes.client.net.ServiceUrl.valid("http://[::1]:8787"));
         } finally { settings.baseUrl = previous; }
