@@ -40,10 +40,16 @@ gradle.projectsEvaluated {
     // Fabric ships jar on 26.x and remapJar on the older, intermediary nodes.
     // Forge and NeoForge ship their own jar tasks.
     val jars = rootProject.subprojects.mapNotNull { project ->
+        if (!project.state.executed) return@mapNotNull null
         if (!project.path.matches(Regex(":(?:forge:|neoforge:)?\\d+\\.\\d+(?:\\.\\d+)?"))) return@mapNotNull null
         project.tasks.findByName("remapJar") ?: project.tasks.findByName("jar")
     }.distinctBy { it.project.path }.toList()
-    val verifications = jars.mapNotNull { it.project.tasks.findByName("verifyReleaseJar") }
+    val verifications = jars.map { jar ->
+        jar.project.tasks.findByName("verifyReleaseJar")
+            ?: throw org.gradle.api.GradleException(
+                "Release target ${jar.project.path} is missing verifyReleaseJar (must apply gradle/release.gradle.kts)"
+            )
+    }
     fun archiveFile(task: org.gradle.api.Task): java.io.File {
         val prop = task.property("archiveFile") as org.gradle.api.file.RegularFileProperty
         return prop.get().asFile

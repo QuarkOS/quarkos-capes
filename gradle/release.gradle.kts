@@ -2,7 +2,7 @@ import java.util.zip.ZipFile
 import java.util.Properties
 
 // The rules live in src/test/.../ReleaseServicePolicy.java so the unit test and this check cannot drift.
-fun validateReleaseService(value: String, allowLocal: Boolean) {
+fun withReleaseServicePolicyClass(action: (Class<*>) -> Unit) {
             val source = rootProject.file("src/test/java/dev/quarkos/capes/release/ReleaseServicePolicy.java")
             val dir = rootProject.layout.buildDirectory.dir("policy-classes").get().asFile
             val classFile = dir.resolve("dev/quarkos/capes/release/ReleaseServicePolicy.class")
@@ -35,14 +35,31 @@ fun validateReleaseService(value: String, allowLocal: Boolean) {
             } }
             val loader = java.net.URLClassLoader(arrayOf(dir.toURI().toURL()), null as ClassLoader?)
             try {
-                val method = loader.loadClass("dev.quarkos.capes.release.ReleaseServicePolicy")
-                    .getMethod("validate", String::class.java, java.lang.Boolean.TYPE)
-                method.invoke(null, value, allowLocal)
+                action(loader.loadClass("dev.quarkos.capes.release.ReleaseServicePolicy"))
             } catch (failure: java.lang.reflect.InvocationTargetException) {
                 val cause = failure.targetException
                 throw IllegalStateException(cause.message ?: "service URL rejected", cause)
             } finally {
                 loader.close()
+            }
+}
+
+fun validateReleaseService(value: String, allowLocal: Boolean) {
+            withReleaseServicePolicyClass { policyClass ->
+                val method = policyClass.getMethod("validate", String::class.java, java.lang.Boolean.TYPE)
+                method.invoke(null, value, allowLocal)
+            }
+}
+
+fun validateWriteServiceDefault(value: String, releaseBuild: Boolean, allowLocalService: Boolean) {
+            withReleaseServicePolicyClass { policyClass ->
+                val method = policyClass.getMethod(
+                    "validateWriteServiceDefault",
+                    String::class.java,
+                    java.lang.Boolean.TYPE,
+                    java.lang.Boolean.TYPE
+                )
+                method.invoke(null, value, releaseBuild, allowLocalService)
             }
 }
 
@@ -88,9 +105,10 @@ val writeServiceDefault = tasks.register("writeServiceDefault") {
     outputs.dir(serviceResources)
     val url = releaseServiceUrl
     val destination = serviceResources
-    val allowLocal = !releaseBuild || allowLocalService
+    val isRelease = releaseBuild
+    val allowLocal = allowLocalService
     doLast {
-        validateReleaseService(url.get(), allowLocal)
+        validateWriteServiceDefault(url.get(), isRelease, allowLocal)
         val file = destination.get().file("quarkos_capes-service.properties").asFile
         file.parentFile.mkdirs()
         val properties = Properties().apply { setProperty("serviceUrl", url.get()) }
