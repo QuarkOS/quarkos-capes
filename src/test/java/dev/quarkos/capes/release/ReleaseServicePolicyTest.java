@@ -34,6 +34,16 @@ class ReleaseServicePolicyTest {
         assertDoesNotThrow(() -> ReleaseServicePolicy.validate("https://capes.quarkos.dev:443/v1", false));
     }
 
+    @Test void publicHttpOriginsAreRejectedEvenWhenLocalIsAllowed() {
+        for (String blocked : new String[] {
+                "http://capes.quarkos.dev",
+                "http://capes.quarkos.dev:80/v1"
+        }) {
+            assertThrows(IllegalArgumentException.class, () -> ReleaseServicePolicy.validate(blocked, false), blocked);
+            assertThrows(IllegalArgumentException.class, () -> ReleaseServicePolicy.validate(blocked, true), blocked);
+        }
+    }
+
     @Test void malformedUrlsAreRejectedEvenWhenLocalIsAllowed() {
         for (String blocked : new String[] {
                 "",

@@ -37,7 +37,6 @@ class PerServiceOptInTest {
         assertFalse(fresh.enableLabyMod);
         assertFalse(fresh.enableMinecraftCapesMod);
         assertFalse(fresh.enableCosmetica);
-        assertFalse(fresh.enableCloaksPlus);
         assertFalse(fresh.capeServiceEnabled());
         assertFalse(fresh.labyModEnabled());
 

@@ -67,8 +67,37 @@ class Review08Test {
 
     @Test void unencryptedRemoteServiceNeedsWarning() {
         assertTrue(ServiceUrl.insecure("http://service.test/api"));
-        for (String url : new String[]{"https://service.test","http://localhost:8787","http://127.0.0.1:8787","http://[::1]:8787"})
+        assertTrue(ServiceUrl.insecure("http://service.test/v1/capes?uuids=1"));
+        assertFalse(ServiceUrl.valid("http://service.test/api"));
+        assertFalse(ServiceUrl.valid("http://10.0.0.1:8787"));
+        for (String url : new String[]{"https://service.test","http://localhost:8787","http://127.0.0.1:8787","http://[::1]:8787"}) {
             assertFalse(ServiceUrl.insecure(url),url);
+            assertTrue(ServiceUrl.valid(url),url);
+        }
+    }
+
+    @Test void insecureRemoteServiceTrafficIsBlockedBeforeNetwork() {
+        var settings = dev.quarkos.capes.client.local.ClientSettings.get();
+        String previousUrl = settings.baseUrl;
+        boolean previousLocal = settings.localOnly;
+        boolean previousService = settings.enableCapeService;
+        int beforeSent = dev.quarkos.capes.client.net.CapeHttp.sent;
+        try {
+            settings.localOnly = false;
+            settings.enableCapeService = true;
+            settings.baseUrl = "http://service.test";
+            var unauth = assertThrows(dev.quarkos.capes.client.net.CatalogClient.Failure.class,
+                    () -> dev.quarkos.capes.client.net.CapeHttp.siteExchange("GET", "http://service.test/v1/catalog", null, null, null));
+            assertEquals("offline", unauth.key);
+            var authed = assertThrows(dev.quarkos.capes.client.net.CatalogClient.Failure.class,
+                    () -> dev.quarkos.capes.client.net.CapeHttp.siteExchange("GET", "http://service.test/v1/catalog", "session-token", null, null));
+            assertEquals(401, authed.status);
+            assertEquals(beforeSent, dev.quarkos.capes.client.net.CapeHttp.sent);
+        } finally {
+            settings.baseUrl = previousUrl;
+            settings.localOnly = previousLocal;
+            settings.enableCapeService = previousService;
+        }
     }
 
     @Test void mixinRequirementsTrackNamesRatherThanAConstantCount() {
