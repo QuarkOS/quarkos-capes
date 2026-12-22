@@ -438,7 +438,6 @@ public final class ShareHarness {
         settings.enableLabyMod = false;
         settings.enableMinecraftCapesMod = false;
         settings.enableCosmetica = false;
-        settings.enableCloaksPlus = false;
     }
 
     private static Path share() {

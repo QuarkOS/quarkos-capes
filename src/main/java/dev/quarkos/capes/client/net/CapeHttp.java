@@ -52,6 +52,7 @@ public final class CapeHttp {
             .readTimeout(8, TimeUnit.SECONDS)
             .writeTimeout(8, TimeUnit.SECONDS)
             .followRedirects(true)
+            .followSslRedirects(false)
             // HTTP/1.1 only: an HTTP/2 connection to the HTTPS service keeps a non-daemon OkHttp writer thread
             // alive, which trips the client shutdown watchdog on quit (seen on 26.3 against api.emilioschwaiger.com).
             .protocols(List.of(okhttp3.Protocol.HTTP_1_1))
@@ -59,7 +60,6 @@ public final class CapeHttp {
     private static final OkHttpClient PRIVATE_HTTP = HTTP.newBuilder().followRedirects(false).followSslRedirects(false).build();
     private static final org.slf4j.Logger LOGGER = org.slf4j.LoggerFactory.getLogger("quarkos_capes");
     private static final java.util.Set<String> WARNED = java.util.concurrent.ConcurrentHashMap.newKeySet();
-    private static final java.util.Set<String> WARNED_INSECURE = java.util.concurrent.ConcurrentHashMap.newKeySet();
     private static int tick;
     /** Session token for our service only. Never logged and never sent to Mojang. */
     record CachedSession(String token, String base, UUID player, long until) {
@@ -163,7 +163,7 @@ public final class CapeHttp {
         if (!url.startsWith(base + "/v1/")) throw new CatalogClient.Failure(0, "offline");
         CachedSession current = cachedSession;
         if (token != null && (current == null || !ClientSettings.get().baseUrl.equals(current.base())
-                || !ServiceUrl.sameOrigin(url, current.base())))
+                || !ServiceUrl.sameOrigin(url, current.base()) || ServiceUrl.insecure(url)))
             throw new CatalogClient.Failure(401, "signin");
         Request.Builder request = new Request.Builder().url(url).header("User-Agent", CapeCalls.USER_AGENT)
                 .header("Accept", "application/json");
@@ -192,7 +192,7 @@ public final class CapeHttp {
         ASSET_ATTEMPTS.keySet().removeIf(id -> PlayerFacts.byUuid(id) == null);
         PROVIDER_ATTEMPTS.keySet().removeIf(id -> PlayerFacts.byUuid(id) == null);
         String config = settings.baseUrl + ":" + settings.enableOptifine + settings.enableLabyMod
-                + settings.enableMinecraftCapesMod + settings.enableCosmetica + settings.enableCloaksPlus;
+                + settings.enableMinecraftCapesMod + settings.enableCosmetica;
         if (!config.equals(sourceConfig)) {
             sourceConfig = config;
             ASSET_ATTEMPTS.clear(); PROVIDER_ATTEMPTS.clear();
@@ -460,8 +460,14 @@ public final class CapeHttp {
             byte[] png = response.bytes;
             Minecraft.getInstance().execute(() -> {
                 if (generation == SiteApi.generation() && !ClientSettings.get().localOnly && ClientSettings.get().showOthers && base.equals(ClientSettings.get().baseUrl)
-                        && PlayerFacts.byUuid(uuid) != null && !SiteApi.hasReference(uuid))
-                    CapeTextures.upload(CapeBook.textureKey(uuid), png, false, false);
+                        && PlayerFacts.byUuid(uuid) != null && !SiteApi.hasReference(uuid)) {
+                    if (CapeTextures.upload(CapeBook.textureKey(uuid), png, false, false) != null) {
+                        CapeBook.Remote remote = CapeBook.remote(uuid);
+                        if (remote != null && "accepted".equals(remote.status())) {
+                            CapeBook.provider(uuid, null);
+                        }
+                    }
+                }
             });
         } catch (Exception ignored) {
             // Missing assets stay on the vanilla cape.
@@ -714,7 +720,7 @@ public final class CapeHttp {
         CachedSession current = cachedSession;
         String header = CapeCalls.sessionHeader(auth && current != null ? current.token() : null);
         if (header != null) {
-            if (!ClientSettings.get().baseUrl.equals(current.base()) || !ServiceUrl.sameOrigin(uri.toString(), current.base()))
+            if (!ClientSettings.get().baseUrl.equals(current.base()) || !ServiceUrl.sameOrigin(uri.toString(), current.base()) || ServiceUrl.insecure(uri.toString()))
                 throw new CatalogClient.Failure(401, "signin");
             builder.header("Authorization", header);
         }
@@ -771,8 +777,8 @@ public final class CapeHttp {
 
     private static void verifyService(String base) throws CatalogClient.Failure {
         ensureCurrentService(base);
-        if (!base.equals(verifiedBase) && ServiceUrl.insecure(base) && WARNED_INSECURE.add(base)) {
-            LOGGER.info("The configured cape service uses unencrypted HTTP outside loopback. Requests and session credentials can be observed in transit.");
+        if (!ServiceUrl.valid(base) || ServiceUrl.insecure(base)) {
+            throw new CatalogClient.Failure(0, "offline");
         }
         HEALTH.before(base);
         if (!base.equals(verifiedBase)) {
