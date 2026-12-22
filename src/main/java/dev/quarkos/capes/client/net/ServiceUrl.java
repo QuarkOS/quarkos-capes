@@ -17,18 +17,25 @@ public final class ServiceUrl {
     }
     private static int port(URI uri) { return uri.getPort() >= 0 ? uri.getPort() : "https".equalsIgnoreCase(uri.getScheme()) ? 443 : 80; }
 
+    private static boolean loopback(String host) {
+        return host.equalsIgnoreCase("localhost") || host.equals("[::1]") || host.equals("127.0.0.1");
+    }
+
     public static boolean insecure(String value) {
-        if (!valid(value)) return false;
-        URI uri = URI.create(value.trim());
-        String host = uri.getHost();
-        return "http".equalsIgnoreCase(uri.getScheme()) && !(host.equalsIgnoreCase("localhost")
-                || host.equals("[::1]") || host.equals("127.0.0.1"));
+        if (value == null || value.isBlank()) return false;
+        try {
+            URI uri = URI.create(value.trim());
+            return "http".equalsIgnoreCase(uri.getScheme()) && uri.getHost() != null
+                    && uri.getRawUserInfo() == null && uri.getPort() >= -1 && uri.getPort() <= 65535
+                    && !loopback(uri.getHost());
+        } catch (IllegalArgumentException invalid) { return false; }
     }
     public static boolean valid(String value) {
         if (value == null || value.isBlank()) return false;
         try {
             URI uri = URI.create(value.trim());
-            return ("http".equalsIgnoreCase(uri.getScheme()) || "https".equalsIgnoreCase(uri.getScheme()))
+            return ("https".equalsIgnoreCase(uri.getScheme())
+                    || ("http".equalsIgnoreCase(uri.getScheme()) && uri.getHost() != null && loopback(uri.getHost())))
                     && uri.getHost() != null && uri.getRawUserInfo() == null && uri.getRawQuery() == null
                     && uri.getRawFragment() == null && uri.getPort() >= -1 && uri.getPort() <= 65535;
         } catch (IllegalArgumentException invalid) { return false; }

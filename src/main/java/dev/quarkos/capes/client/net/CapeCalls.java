@@ -55,7 +55,7 @@ public final class CapeCalls {
     }
 
     public static final List<String> PROVIDERS = List.of(
-            "optifine", "labymod", "minecraftcapes", "cosmetica", "cloaksplus");
+            "optifine", "labymod", "minecraftcapes", "cosmetica");
 
     public static List<Planned> plan(boolean localOnly, Kind kind, String base, String name, UUID uuid, String provider) {
         return plan(localOnly, kind, base, name, uuid, provider, null, "", "", 12, "");
@@ -150,7 +150,6 @@ public final class CapeCalls {
             case "labymod" -> NetworkHosts.LABY_EQUIPPED + dashed;
             case "minecraftcapes" -> NetworkHosts.MINECRAFTCAPES_PROFILE + raw;
             case "cosmetica" -> NetworkHosts.COSMETICA_USERS + dashed + "/cape";
-            case "cloaksplus" -> NetworkHosts.CLOAKSPLUS_CAPES + safeName + ".png";
             default -> throw new IllegalArgumentException("unknown provider");
         };
     }
