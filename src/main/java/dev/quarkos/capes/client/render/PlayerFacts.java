@@ -195,6 +195,9 @@ public final class PlayerFacts {
             ENTITY.clear();
             ClothSim.clear();
             CapeBook.clearPlayers();
+            //? if dev_catalog {
+            /*LabyWear.clear();
+            *///?}
             previousLevel = client.level;
         }
         if (client.level == null) {

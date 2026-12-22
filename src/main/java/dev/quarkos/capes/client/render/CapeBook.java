@@ -102,15 +102,22 @@ public final class CapeBook {
 
     public static void provider(UUID id, String key) {
         if (key == null) {
-            PROVIDER.remove(id);
+            String old = PROVIDER.remove(id);
+            PROVIDER_SOURCES.remove(id);
+            if (old != null) CapeTextures.clear(old);
         } else {
-            PROVIDER.put(id, key);
+            String old = PROVIDER.put(id, key);
+            if (old != null && !old.equals(key)) CapeTextures.clear(old);
         }
     }
 
     public static void provider(UUID id, String key, String source) {
         provider(id, key);
-        PROVIDER_SOURCES.put(id, source);
+        if (key == null || source == null) {
+            PROVIDER_SOURCES.remove(id);
+        } else {
+            PROVIDER_SOURCES.put(id, source);
+        }
     }
 
     private static CapeTextures.Image providerImage(UUID id) {
@@ -239,6 +246,7 @@ public final class CapeBook {
         CAPE_SKINS.forget(id);
         DRAWN.remove(id);
         PREVIEW_DRAWN.remove(id);
+        PREVIEW_FRAME.remove(id);
         REMOTE.remove(id);
         REMOTE_SOURCES.remove(id);
         PROVIDER_SOURCES.remove(id);
@@ -261,6 +269,8 @@ public final class CapeBook {
         for (UUID id : PROVIDER.keySet()) forget(id);
         REMOTE.clear();
         REMOTE_SOURCES.clear();
+        PROVIDER_SOURCES.clear();
+        PREVIEW_FRAME.clear();
         synchronized (PROVIDER_CHOICES) { PROVIDER_CHOICES.clear(); }
     }
 }

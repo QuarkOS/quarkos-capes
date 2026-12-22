@@ -72,6 +72,10 @@ public final class CapeDraw {
         CapeTextures.clear(TRY_ON_TEXTURE);
     }
 
+    public static void clearPreview() {
+        PREVIEW.clear();
+    }
+
     public static void harnessSmoothing(Boolean enabled) {
         if (DevFlags.HARNESS) smoothing = enabled == null ? DEFAULT_SMOOTHING : enabled;
     }
@@ -91,6 +95,12 @@ public final class CapeDraw {
             rejected = image == null ? png : null;
             if (image == null) CapeTextures.clear(key);
             return image;
+        }
+
+        private void clear() {
+            current = null;
+            rejected = null;
+            CapeTextures.clear(key);
         }
     }
 
