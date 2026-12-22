@@ -52,6 +52,9 @@ public final class PlayerFacts {
         if (client.level != previousLevel) {
             BY_ID.clear(); ENTITY.clear();
             ClothSim.clear(); CapeBook.clearPlayers(); CapeGeometry.clearCache();
+            //? if dev_catalog {
+            /*LabyWear.clear();
+            *///?}
             previousLevel = client.level;
         }
         if (client.level == null) {

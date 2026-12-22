@@ -288,7 +288,9 @@ class CapeCoreTest {
         var put = CapeCalls.plan(false, CapeCalls.Kind.GALLERY_PUT, CapeCalls.DEFAULT_BASE, "Steve", ID, null, ID.toString(), "", "", 8, "");
         assertEquals("PUT", put.get(0).method());
         var provider = CapeCalls.plan(false, CapeCalls.Kind.PROVIDER, CapeCalls.DEFAULT_BASE, "Steve", ID, "optifine");
-        assertTrue(provider.get(0).url().startsWith("http://s.optifine.net/capes/"));
+        assertTrue(provider.get(0).url().startsWith("https://s.optifine.net/capes/"));
+        assertFalse(CapeCalls.PROVIDERS.contains("cloaksplus"));
+        assertThrows(IllegalArgumentException.class, () -> CapeCalls.providerUrl("cloaksplus", "Steve", ID));
         assertTrue(CapeCalls.plan(false, CapeCalls.Kind.MOJANG_JOIN, CapeCalls.DEFAULT_BASE, "Steve", ID, null).get(0).url().startsWith("https://sessionserver.mojang.com/"));
     }
 
@@ -395,6 +397,20 @@ class CapeCoreTest {
         assertEquals(8, loaded.cloth.heightMultiplier());
         assertEquals(4, loaded.cloth.straveMultiplier());
         assertTrue(loaded.cloth.computeGravityVector());
+        ClientSettings.load(dir.resolve("missing.json"));
+    }
+
+    @Test
+    void legacyConfigIgnoresCloaksPlusAndInsecureRemoteBaseUrl() throws Exception {
+        Path dir = Files.createTempDirectory("quarkos-capes-legacy");
+        Path file = dir.resolve("quarkos_capes.json");
+        Files.writeString(file, "{\"localOnly\":false,\"baseUrl\":\"http://service.test/api\",\"enableCloaksPlus\":true,\"enableOptifine\":true}");
+        ClientSettings.load(file);
+        ClientSettings loaded = ClientSettings.get();
+        assertFalse(loaded.localOnly);
+        assertTrue(loaded.enableOptifine);
+        assertFalse(loaded.providerEnabled("cloaksplus"));
+        assertEquals(CapeCalls.DEFAULT_SERVICE_URL, loaded.baseUrl);
         ClientSettings.load(dir.resolve("missing.json"));
     }
 
