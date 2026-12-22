@@ -437,8 +437,14 @@ public final class CapeHttp {
             byte[] png = response.bytes;
             Minecraft.getInstance().execute(() -> {
                 if (generation == SiteApi.generation() && !ClientSettings.get().localOnly && ClientSettings.get().showOthers && base.equals(ClientSettings.get().baseUrl)
-                        && PlayerFacts.byUuid(uuid) != null && !SiteApi.hasReference(uuid))
-                    CapeTextures.upload(CapeBook.textureKey(uuid), png, false, false);
+                        && PlayerFacts.byUuid(uuid) != null && !SiteApi.hasReference(uuid)) {
+                    if (CapeTextures.upload(CapeBook.textureKey(uuid), png, false, false) != null) {
+                        CapeBook.Remote remote = CapeBook.remote(uuid);
+                        if (remote != null && "accepted".equals(remote.status())) {
+                            CapeBook.provider(uuid, null);
+                        }
+                    }
+                }
             });
         } catch (Exception ignored) {
             // Missing assets stay on the vanilla cape.
