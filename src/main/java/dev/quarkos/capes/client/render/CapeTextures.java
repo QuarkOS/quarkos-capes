@@ -13,14 +13,15 @@ import java.io.ByteArrayInputStream;
 import java.nio.ByteBuffer;
 import java.util.Arrays;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.PriorityQueue;
 import java.util.concurrent.ArrayBlockingQueue;
-import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
@@ -35,6 +36,10 @@ public final class CapeTextures {
         NORMAL,
         LOW
     }
+
+    static final long MAX_THUMBNAIL_PIXELS = 262_144L;
+
+    private record Entry(Image image, Identifier[] boxFrames) { }
 
     /**
      * Immutable off-thread decode result holding decoded {@link NativeImage} buffers,
@@ -169,9 +174,7 @@ public final class CapeTextures {
     public static final int DEFAULT_MAX_TEXTURES_PER_TICK = 4;
     public static final long DEFAULT_MAX_BUDGET_NANOS = 2_000_000L;
 
-    private static final Map<String, Image> IMAGES = new ConcurrentHashMap<>();
-    /** One vanilla-sized frame texture per strip frame, when {@code capeBox} is set. */
-    private static final Map<String, Identifier[]> BOX_FRAMES = new ConcurrentHashMap<>();
+    private static final TexturePixelLru<Entry> CACHE = new TexturePixelLru<>();
     private static final Object QUEUE_LOCK = new Object();
     private static final Map<String, UploadJob> PENDING_BY_KEY = new HashMap<>();
     private static final PriorityQueue<UploadJob> QUEUE = new PriorityQueue<>();
@@ -202,7 +205,7 @@ public final class CapeTextures {
         int nextFrame;
         boolean inProgress;
         volatile boolean cancelled;
-        private boolean cancelNotified;
+        private final AtomicBoolean cancelNotified = new AtomicBoolean();
 
         UploadJob(String key, PreparedImage prepared, Priority priority, long sequence,
                   BooleanSupplier valid, Consumer<Image> onComplete, Runnable onCancel) {
@@ -249,15 +252,13 @@ public final class CapeTextures {
                 }
                 partialIds = null;
             }
-            if (onCancel != null && !cancelNotified) {
-                cancelNotified = true;
+            if (onCancel != null && cancelNotified.compareAndSet(false, true)) {
                 DEFERRED_CANCELS.add(onCancel);
             }
         }
 
         void notifyCancelNow() {
-            if (onCancel != null && !cancelNotified) {
-                cancelNotified = true;
+            if (onCancel != null && cancelNotified.compareAndSet(false, true)) {
                 onCancel.run();
             }
         }
@@ -281,14 +282,14 @@ public final class CapeTextures {
         }
         DEFERRED_RELEASES.clear();
         DEFERRED_CANCELS.clear();
-        IMAGES.clear();
-        BOX_FRAMES.clear();
+        CACHE.clearAll();
         salt = 0;
         backend = MINECRAFT_BACKEND;
     }
 
     public static Image get(String key) {
-        return IMAGES.get(key);
+        Entry entry = CACHE.get(key);
+        return entry == null ? null : entry.image();
     }
 
     public static int pendingCount() {
@@ -307,7 +308,17 @@ public final class CapeTextures {
     }
 
     public static PreparedImage prepare(byte[] png, boolean animated, boolean laby) {
-        return prepare(png, animated, laby, false);
+        return prepare(png, animated, laby, false, false);
+    }
+
+    /** Thread-safe off-thread thumbnail decode and downscale to {@link #MAX_THUMBNAIL_PIXELS}. */
+    public static PreparedImage prepareThumbnail(byte[] png) {
+        return prepare(png, false, false, false, true);
+    }
+
+    /** Thread-safe off-thread thumbnail preparation and downscale from an already-decoded {@link NativeImage}. */
+    public static PreparedImage prepareThumbnail(NativeImage decoded) {
+        return prepare(decoded, false, false, false, true);
     }
 
     /**
@@ -315,6 +326,10 @@ public final class CapeTextures {
      * and multi-frame {@code capeBox} splitting. Never asserts the render thread.
      */
     public static PreparedImage prepare(byte[] png, boolean animated, boolean laby, boolean capeBox) {
+        return prepare(png, animated, laby, capeBox, false);
+    }
+
+    private static PreparedImage prepare(byte[] png, boolean animated, boolean laby, boolean capeBox, boolean thumbnail) {
         if (!dev.quarkos.capes.sim.ImageLimits.png(png)) {
             return null;
         }
@@ -336,7 +351,7 @@ public final class CapeTextures {
         NativeImage read = null;
         try {
             read = NativeImage.read(new ByteArrayInputStream(png));
-            PreparedImage prepared = prepare(read, animated, laby, capeBox);
+            PreparedImage prepared = prepare(read, animated, laby, capeBox, thumbnail);
             read = null;
             return prepared;
         } catch (Exception ignored) {
@@ -351,6 +366,10 @@ public final class CapeTextures {
      * Always takes ownership of {@code decoded} and closes it on error, placeholder, or after splitting.
      */
     public static PreparedImage prepare(NativeImage decoded, boolean animated, boolean laby, boolean capeBox) {
+        return prepare(decoded, animated, laby, capeBox, false);
+    }
+
+    private static PreparedImage prepare(NativeImage decoded, boolean animated, boolean laby, boolean capeBox, boolean thumbnail) {
         if (decoded == null) {
             return null;
         }
@@ -376,6 +395,16 @@ public final class CapeTextures {
                 decoded.close();
                 return new PreparedImage(parts, null, width, height / frames, true, frames, false, true);
             }
+            if (thumbnail) {
+                int[] target = thumbnailDimensions(width, height);
+                if (target[0] != width || target[1] != height) {
+                    NativeImage scaled = downscale(decoded, target[0], target[1]);
+                    decoded.close();
+                    decoded = scaled;
+                    width = target[0];
+                    height = target[1];
+                }
+            }
             boolean elytra = frames == 1 && width == height * 2;
             return new PreparedImage(new NativeImage[] { decoded }, null, width, height, vertical, frames, elytra, capeBox);
         } catch (Exception ignored) {
@@ -399,9 +428,9 @@ public final class CapeTextures {
         int height = header.getInt(20);
         boolean elytra = width == height * 2;
         cancel(key);
-        clearPublished(key);
+        flushDeferred();
         Image stored = new Image(bundled, width, height, false, 1, elytra, false);
-        IMAGES.put(key, stored);
+        publish(key, stored, null, 0L);
         return stored;
     }
 
@@ -510,8 +539,7 @@ public final class CapeTextures {
                     if (removeIfCurrent(job) && job.isValid()) {
                         Image stored = new Image(job.prepared.bundled(), job.prepared.width(), job.prepared.height(),
                                 job.prepared.vertical(), job.prepared.frames(), job.prepared.elytra(), job.prepared.capeBox());
-                        clearPublished(job.key);
-                        IMAGES.put(job.key, stored);
+                        publish(job.key, stored, null, 0L);
                         job.prepared.close();
                         if (job.onComplete != null) job.onComplete.accept(stored);
                     } else {
@@ -564,11 +592,10 @@ public final class CapeTextures {
                     if (removeIfCurrent(job) && job.isValid()) {
                         Identifier[] ids = job.partialIds;
                         job.partialIds = null;
-                        clearPublished(job.key);
-                        BOX_FRAMES.put(job.key, ids);
                         Image stored = new Image(ids[0], job.prepared.width(), job.prepared.height(),
                                 true, total, false, true);
-                        IMAGES.put(job.key, stored);
+                        long pixels = (long) job.prepared.width() * job.prepared.height() * total;
+                        publish(job.key, stored, ids, pixels);
                         job.prepared.close();
                         if (job.onComplete != null) job.onComplete.accept(stored);
                     } else {
@@ -587,10 +614,10 @@ public final class CapeTextures {
                 backend.register(id, frame, job.key);
                 registered++;
                 if (removeIfCurrent(job) && job.isValid()) {
-                    clearPublished(job.key);
                     Image stored = new Image(id, job.prepared.width(), job.prepared.height(),
                             job.prepared.vertical(), job.prepared.frames(), job.prepared.elytra(), job.prepared.capeBox());
-                    IMAGES.put(job.key, stored);
+                    long pixels = (long) job.prepared.width() * job.prepared.height();
+                    publish(job.key, stored, null, pixels);
                     job.prepared.close();
                     if (job.onComplete != null) job.onComplete.accept(stored);
                 } else {
@@ -629,11 +656,20 @@ public final class CapeTextures {
         return upload(key, png, animated, laby, false);
     }
 
+    /** Uploads a bounded thumbnail texture, downscaling oversized images before GPU upload. */
+    public static Image uploadThumbnail(String key, byte[] png) {
+        return upload(key, png, false, false, false, true);
+    }
+
     /**
      * Synchronous render-thread upload kept for harness/audit fixtures.
      * Normal gameplay and UI paths should decode off-thread via {@link #prepare} and {@link #enqueue}.
      */
     public static Image upload(String key, byte[] png, boolean animated, boolean laby, boolean capeBox) {
+        return upload(key, png, animated, laby, capeBox, false);
+    }
+
+    private static Image upload(String key, byte[] png, boolean animated, boolean laby, boolean capeBox, boolean thumbnail) {
         backend.assertRenderThread();
         if (!dev.quarkos.capes.sim.ImageLimits.png(png)) return null;
         NativeImage read = null;
@@ -650,7 +686,7 @@ public final class CapeTextures {
                 clear(key);
                 return null;
             }
-            prepared = prepare(read, animated, false, capeBox);
+            prepared = prepare(read, animated, false, capeBox, thumbnail);
             read = null;
             if (prepared == null) {
                 return null;
@@ -670,8 +706,7 @@ public final class CapeTextures {
         if (prepared.bundled() != null) {
             Image stored = new Image(prepared.bundled(), prepared.width(), prepared.height(),
                     prepared.vertical(), prepared.frames(), prepared.elytra(), prepared.capeBox());
-            clearPublished(key);
-            IMAGES.put(key, stored);
+            publish(key, stored, null, 0L);
             return stored;
         }
         if (prepared.capeBox() && prepared.frames() > 1) {
@@ -690,30 +725,30 @@ public final class CapeTextures {
                 }
                 throw failure;
             }
-            clearPublished(key);
-            BOX_FRAMES.put(key, ids);
             Image stored = new Image(ids[0], prepared.width(), prepared.height(), true, total, false, true);
-            IMAGES.put(key, stored);
+            long pixels = (long) prepared.width() * prepared.height() * total;
+            publish(key, stored, ids, pixels);
             return stored;
         }
         AutoCloseable frame = prepared.takeFrame(0);
         Identifier id = backend.id("cape/" + Integer.toUnsignedString(key.hashCode()) + "_" + (salt++));
         backend.register(id, frame, key);
-        clearPublished(key);
         Image stored = new Image(id, prepared.width(), prepared.height(),
                 prepared.vertical(), prepared.frames(), prepared.elytra(), prepared.capeBox());
-        IMAGES.put(key, stored);
+        long pixels = (long) prepared.width() * prepared.height();
+        publish(key, stored, null, pixels);
         return stored;
     }
 
     /** The frame the vanilla cape box should sample. A single image returns its own id. */
     public static Identifier frame(String key, int index) {
-        Identifier[] frames = BOX_FRAMES.get(key);
+        Entry entry = CACHE.get(key);
+        if (entry == null) return null;
+        Identifier[] frames = entry.boxFrames();
         if (frames != null && frames.length > 0) {
             return frames[Math.floorMod(index, frames.length)];
         }
-        Image image = IMAGES.get(key);
-        return image == null ? null : image.id();
+        return entry.image().id();
     }
 
     public static Identifier bandsTexture() {
@@ -732,17 +767,67 @@ public final class CapeTextures {
         backend.assertRenderThread();
         cancel(key);
         flushDeferred();
-        clearPublished(key);
+        Entry old = CACHE.remove(key);
+        if (old != null) {
+            CapeBook.ELYTRA_SKINS.clear();
+            releaseEntry(old);
+        }
     }
 
-    private static void clearPublished(String key) {
+    private static void publish(String key, Image stored, Identifier[] boxFrames, long pixels) {
+        evict(CACHE.evictToFit(key, pixels));
+        Entry replaced = CACHE.put(key, new Entry(stored, boxFrames), pixels);
+        if (replaced != null) {
+            CapeBook.ELYTRA_SKINS.clear();
+            releaseEntry(replaced);
+        }
+    }
+
+    static int[] thumbnailDimensions(int width, int height) {
+        long pixels = (long) width * height;
+        if (pixels <= MAX_THUMBNAIL_PIXELS) {
+            return new int[] {width, height};
+        }
+        int div = 1;
+        while ((long) Math.max(1, width / div) * Math.max(1, height / div) > MAX_THUMBNAIL_PIXELS) {
+            div <<= 1;
+        }
+        return new int[] {Math.max(1, width / div), Math.max(1, height / div)};
+    }
+
+    private static NativeImage downscale(NativeImage src, int targetWidth, int targetHeight) {
+        NativeImage out = new NativeImage(targetWidth, targetHeight, true);
+        int srcW = src.getWidth();
+        int srcH = src.getHeight();
+        try {
+            for (int y = 0; y < targetHeight; y++) {
+                int sy = (int) ((long) y * srcH / targetHeight);
+                for (int x = 0; x < targetWidth; x++) {
+                    int sx = (int) ((long) x * srcW / targetWidth);
+                    McBridge.setPixel(out, x, y, McBridge.pixel(src, sx, sy));
+                }
+            }
+            return out;
+        } catch (RuntimeException failure) {
+            out.close();
+            throw failure;
+        }
+    }
+
+    private static void evict(List<Entry> evicted) {
+        if (evicted.isEmpty()) return;
         CapeBook.ELYTRA_SKINS.clear();
-        Image old = IMAGES.remove(key);
-        Identifier[] frames = BOX_FRAMES.remove(key);
+        for (Entry entry : evicted) {
+            releaseEntry(entry);
+        }
+    }
+
+    private static void releaseEntry(Entry entry) {
+        Identifier[] frames = entry.boxFrames();
         if (frames != null) {
             for (Identifier id : frames) backend.release(id);
-        } else if (old != null) {
-            backend.release(old.id());
+        } else if (entry.image() != null) {
+            backend.release(entry.image().id());
         }
     }
 

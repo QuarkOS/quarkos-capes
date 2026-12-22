@@ -44,7 +44,7 @@ public final class CapeDraw {
     private static boolean smoothing = DEFAULT_SMOOTHING;
     private record TryOn(LocalPlayer player, CameraType previousCamera, OwnerCape cape, long generation) { }
     private static TryOn tryOn;
-    private static long tryOnGeneration;
+    private static volatile long tryOnGeneration;
 
     private CapeDraw() {
     }
@@ -87,6 +87,10 @@ public final class CapeDraw {
         tryOnGeneration++;
         tryOn = null;
         CapeTextures.clear(TRY_ON_TEXTURE);
+    }
+
+    public static void clearPreview() {
+        PREVIEW.clear();
     }
 
     public static void harnessSmoothing(Boolean enabled) {
@@ -157,6 +161,14 @@ public final class CapeDraw {
                 pending = false;
             }
             return CapeTextures.get(key);
+        }
+
+        private void clear() {
+            generation++;
+            pending = false;
+            current = null;
+            rejected = null;
+            CapeTextures.clear(key);
         }
     }
 

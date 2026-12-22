@@ -41,7 +41,8 @@ public final class CapeScreen extends CapeUiScreen {
     private final Map<CapeStyles.Chip, CapeTheme.FlatButton> chips = new LinkedHashMap<>();
     private CapeGridLayout grid;
     private Rect shelf, sidebar, shapeBar, footer, statusPill, actions;
-    private int titleWidth, page, footerNoteY, generation;
+    private int titleWidth, page, footerNoteY;
+    private volatile int generation;
     private OwnerCape observedCape;
     private String equipped;
     private String note = "";

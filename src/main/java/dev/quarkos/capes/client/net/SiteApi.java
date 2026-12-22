@@ -133,7 +133,7 @@ public final class SiteApi {
                 verifyHash(item, bytes);
                 OwnerCape cape = owner(item, bytes);
                 var horizontal = CatalogTexture.horizontal(item, decoded.takeImage());
-                prepared = CapeTextures.prepare(horizontal, false, false, false);
+                prepared = CapeTextures.prepareThumbnail(horizontal);
                 if (prepared == null) throw new CatalogClient.Failure(0, "image_error");
                 CapeTextures.PreparedImage ready = prepared;
                 prepared = null;
@@ -198,6 +198,9 @@ public final class SiteApi {
         if (identity.equals(PENDING_IMAGES.put(id, identity))) return;
         int request = remoteGeneration;
         String base = s.baseUrl;
+        Runnable releasePending = () -> Minecraft.getInstance().execute(() -> {
+            if (request == remoteGeneration) PENDING_IMAGES.remove(id, identity);
+        });
         if (!CapeHttp.download(() -> {
             CapeTextures.PreparedImage prepared = null;
             try (CapeHttp.DecodedImage decoded = CapeHttp.siteImageDecoded(base, item.textureUrl())) {
@@ -207,7 +210,7 @@ public final class SiteApi {
                 var horizontal = CatalogTexture.horizontal(item, decoded.takeImage());
                 prepared = CapeTextures.prepare(horizontal, false, false, false);
                 if (prepared == null) {
-                    if (request == remoteGeneration) PENDING_IMAGES.remove(id, identity);
+                    releasePending.run();
                     return;
                 }
                 CapeTextures.PreparedImage ready = prepared;
@@ -232,15 +235,16 @@ public final class SiteApi {
                                     cape.frameWidth, cape.frameHeight, cape.frameDelayMs, cape.modelJson, "accepted"));
                             CapeBook.remoteSource(id, item.source());
                             REMOTE.put(id, identity);
+                            CapeBook.provider(id, null);
                         },
                         () -> {
                             if (request == remoteGeneration) PENDING_IMAGES.remove(id, identity);
                         }
                 );
-                if (!queued && request == remoteGeneration) PENDING_IMAGES.remove(id, identity);
+                if (!queued) releasePending.run();
             } catch (Exception ignored) {
                 if (prepared != null) prepared.close();
-                if (request == remoteGeneration) PENDING_IMAGES.remove(id, identity);
+                releasePending.run();
             }
         })) {
             PENDING_IMAGES.remove(id, identity);

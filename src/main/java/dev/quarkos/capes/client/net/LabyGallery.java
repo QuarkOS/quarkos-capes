@@ -160,7 +160,7 @@ public final class LabyGallery {
                     if (atlas != null) {
                         int w = atlas.getWidth();
                         int h = atlas.getHeight();
-                        prepared = CapeTextures.prepare(atlas, false, false, false);
+                        prepared = CapeTextures.prepareThumbnail(atlas);
                         if (prepared != null) {
                             cape = SiteApi.owner(item, new byte[0]);
                             cape.frameWidth = w;

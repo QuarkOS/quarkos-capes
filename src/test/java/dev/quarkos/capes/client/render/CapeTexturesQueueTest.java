@@ -35,6 +35,7 @@ class CapeTexturesQueueTest {
         final List<TrackedBuffer> registeredBuffers = new ArrayList<>();
         int failAfterRegistrations = -1;
         long registerDelayNanos = 0L;
+        Runnable onRegisterHook;
 
         @Override
         public void assertRenderThread() {
@@ -64,6 +65,11 @@ class CapeTexturesQueueTest {
             active.add(id);
             if (image instanceof TrackedBuffer buf) {
                 registeredBuffers.add(buf);
+            }
+            if (onRegisterHook != null) {
+                Runnable hook = onRegisterHook;
+                onRegisterHook = null;
+                hook.run();
             }
         }
 
@@ -310,5 +316,38 @@ class CapeTexturesQueueTest {
         assertTrue(prepared.isClosed());
         assertEquals(1, b1.closes.get());
         assertEquals(1, b2.closes.get());
+    }
+
+    @Test
+    void cancellingInProgressJobFromOffThreadInvokesOnCancelOnce() throws Exception {
+        TrackedBuffer[] buffers = new TrackedBuffer[4];
+        for (int i = 0; i < buffers.length; i++) {
+            buffers[i] = new TrackedBuffer();
+        }
+        AtomicInteger cancelCount = new AtomicInteger();
+        CapeTextures.enqueue("provider/race", capeBoxStrip(buffers), CapeTextures.Priority.NORMAL,
+                null, img -> fail("cancelled job must not complete"), cancelCount::incrementAndGet);
+
+        // Cancel from a background thread while the render thread is actively registering frame 0.
+        backend.onRegisterHook = () -> {
+            Thread worker = new Thread(() -> CapeTextures.cancel("provider/race"));
+            worker.start();
+            try {
+                worker.join(5_000L);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+        };
+
+        assertEquals(1, CapeTextures.drain(4, 60_000_000_000L));
+        // Second drain ensures any deferred cancel queue is also flushed.
+        assertEquals(0, CapeTextures.drain(4, 60_000_000_000L));
+        assertEquals(1, cancelCount.get(), "onCancel must be invoked exactly once");
+        assertNull(CapeTextures.get("provider/race"));
+        assertTrue(backend.active.isEmpty());
+        assertEquals(1, backend.released.size());
+        for (int i = 1; i < buffers.length; i++) {
+            assertEquals(1, buffers[i].closes.get(), "Remaining buffer " + i + " must be closed");
+        }
     }
 }

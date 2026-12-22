@@ -39,12 +39,13 @@ abstract class CapeBrowserScreen<T> extends CapeUiScreen {
     private final ArrayDeque<PageStart> history = new ArrayDeque<>();
     private final Map<String, Art> art = new HashMap<>();
     private final Set<String> requested = new HashSet<>();
-    private record Art(OwnerCape cape, CapeTextures.Image image) { }
+    private record Art(CapeThumbs.Meta meta, CapeTextures.Image image) { }
 
     private CapeGridLayout grid;
     private Rect body, details, statusLine;
     private EditBox search;
-    private int titleWidth, emptyY, page, offset, generation;
+    private int titleWidth, emptyY, page, offset;
+    private volatile int generation;
     private boolean compact, initialized, returnToLastPage, openedOnline;
     private CapeHttp.ServiceIssue displayedIssue;
     private Integer total;
@@ -80,7 +81,7 @@ abstract class CapeBrowserScreen<T> extends CapeUiScreen {
             if (!current(ticket) || cape == null || cape.png.length == 0) return;
             CapeTextures.prepareAsync(() -> {
                 if (ticket != generation) return;
-                CapeTextures.PreparedImage prepared = CapeTextures.prepare(cape.png, false, false, false);
+                CapeTextures.PreparedImage prepared = CapeTextures.prepareThumbnail(cape.png);
                 if (prepared == null) return;
                 minecraft.execute(() -> {
                     if (current(ticket)) ready.accept(cape, prepared);
@@ -234,7 +235,7 @@ abstract class CapeBrowserScreen<T> extends CapeUiScreen {
             addRenderableWidget(CapeTheme.card(title(item), creator(item), grid.card(i - start),
                     (graphics, area) -> {
                         Art image = art.get(id);
-                        if (image != null) CapeThumbs.draw(graphics, area, image.image(), image.cape());
+                        if (image != null) CapeThumbs.draw(graphics, area, image.image(), image.meta());
                     }, () -> selection.selected(id), () -> equipped(item), () -> select(item)));
             loadThumbnail(item);
         }
@@ -367,12 +368,13 @@ abstract class CapeBrowserScreen<T> extends CapeUiScreen {
                 if (prepared != null) prepared.close();
                 return;
             }
+            CapeThumbs.Meta meta = CapeThumbs.Meta.from(cape);
             CapeTextures.enqueue(
                     textureKey(id),
                     prepared,
                     CapeTextures.Priority.LOW,
                     () -> current(ticket),
-                    image -> art.put(id, new Art(cape, image)),
+                    image -> art.put(id, new Art(meta, image)),
                     null
             );
         }, ignored -> { });
