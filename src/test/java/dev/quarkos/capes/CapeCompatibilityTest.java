@@ -95,17 +95,22 @@ class CapeCompatibilityTest {
         assertFalse(cache.isPresent(layers));
         int afterReplacement = predicateCalls[0];
         assertTrue(afterReplacement > afterMove);
-        assertFalse(cache.isPresent(layers));
-        assertEquals(afterReplacement, predicateCalls[0]);
 
-        // Runtime removal after re-adding also activates fallback.
-        layers.add(cape);
+        // Absent-to-present in-place replacement (same list reference and size) deactivates fallback
+        // and resumes O(1) caching on subsequent frames.
+        layers.set(0, cape);
         assertTrue(cache.isPresent(layers));
+        int afterReinstall = predicateCalls[0];
+        assertTrue(afterReinstall > afterReplacement);
+        assertTrue(cache.isPresent(layers));
+        assertEquals(afterReinstall, predicateCalls[0]);
+
+        // Runtime removal activates fallback.
         layers.remove(cape);
         assertFalse(cache.isPresent(layers));
 
         // Different list instance with the same size triggers re-scan.
-        List<Object> swappedList = new ArrayList<>(List.of(other, cape));
+        List<Object> swappedList = new ArrayList<>(List.of(cape));
         assertEquals(layers.size(), swappedList.size());
         assertTrue(cache.isPresent(swappedList));
     }

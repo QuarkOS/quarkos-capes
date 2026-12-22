@@ -72,11 +72,13 @@ public class MissingCapeLayer extends RenderLayer {
             return;
         }
         pose.pushPose();
+        // Match CapeLayerMixin (<1.21.2): non-CLOTH uses legacyCapeAngles (+25f crouch flap), while CLOTH follows body.
         if (choice.kind() == CapeBook.Kind.CLOTH && owner.getModel() instanceof net.minecraft.client.model.PlayerModel model) {
             model.body.translateAndRotate(pose);
         }
         pose.translate(0.0F, 0.0F, player.getItemBySlot(net.minecraft.world.entity.EquipmentSlot.CHEST).isEmpty() ? 0.0F : 0.0625F);
         var consumer = buffers.getBuffer(McBridge.cutout(choice.texture(), choice.kind()));
+        // CapeDraw.emit -> CapeBook.drawn records CapeLayerWatch.local(...) on non-GUI, non-shadow world draws.
         CapeDraw.emit(pose, consumer, preview ? 15728880 : light, player, choice, preview, partial);
         pose.popPose();
     }

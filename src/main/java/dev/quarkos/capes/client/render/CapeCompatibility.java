@@ -17,8 +17,9 @@ public final class CapeCompatibility {
     }
 
     /**
-     * Caches vanilla cape layer presence in O(1) using the layer list reference, size, and last known slot.
-     * Re-scans only if the list reference, size, or cached cape slot changes.
+     * Caches vanilla cape layer presence in O(1) while a cape layer is installed using the list
+     * reference, size, and last known slot. Re-scans if the list reference, size, or cached slot
+     * changes, or when no cape layer is currently cached so in-place additions are detected.
      */
     public static final class VanillaCapeCache {
         private final Predicate<Object> capeLayer;
@@ -26,7 +27,6 @@ public final class CapeCompatibility {
         private int cachedSize = -1;
         private Object cachedCape;
         private int cachedIndex = -1;
-        private boolean cachedPresent;
 
         public VanillaCapeCache(Predicate<Object> capeLayer) {
             this.capeLayer = capeLayer;
@@ -37,13 +37,9 @@ public final class CapeCompatibility {
                 return false;
             }
             int size = layers.size();
-            if (layers == cachedLayers && size == cachedSize) {
-                if (!cachedPresent) {
-                    return false;
-                }
-                if (cachedIndex >= 0 && cachedIndex < size && layers.get(cachedIndex) == cachedCape) {
-                    return true;
-                }
+            if (cachedCape != null && layers == cachedLayers && size == cachedSize
+                    && cachedIndex >= 0 && cachedIndex < size && layers.get(cachedIndex) == cachedCape) {
+                return true;
             }
             cachedLayers = layers;
             cachedSize = size;
@@ -52,13 +48,11 @@ public final class CapeCompatibility {
                 if (capeLayer.test(layer)) {
                     cachedCape = layer;
                     cachedIndex = i;
-                    cachedPresent = true;
                     return true;
                 }
             }
             cachedCape = null;
             cachedIndex = -1;
-            cachedPresent = false;
             return false;
         }
     }
