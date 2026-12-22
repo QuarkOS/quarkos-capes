@@ -7,8 +7,9 @@ import org.objectweb.asm.MethodVisitor
 import org.objectweb.asm.Opcodes
 import org.objectweb.asm.commons.ClassRemapper
 import org.objectweb.asm.commons.Remapper
+import java.net.URI
+import java.security.MessageDigest
 import java.util.UUID
-import java.util.zip.GZIPInputStream
 import java.util.zip.ZipEntry
 import java.util.zip.ZipInputStream
 import java.util.zip.ZipOutputStream
@@ -29,76 +30,187 @@ private val forge1201Methods = HashMap<String, String>(120_000)
 private val forge1201Fields = HashMap<String, String>(80_000)
 private val forge1201Parents = HashMap<String, List<String>>(20_000)
 
-private fun forge1201Load() {
-    if (forge1201Parents.isNotEmpty()) return
-    // ForgeGradle's slime launcher writes this when a Forge 1.20.1 run is prepared. Look in the
-    // configured GRADLE_USER_HOME first (Quark uses D:\dev\capes-gradle-home), then ~/.gradle.
-    val sub = "caches/minecraftforge/forgegradle/slime-launcher/cache/net/minecraftforge/forge/1.20.1-47.4.29/mappings/srgs"
-    val roots = listOfNotNull(System.getenv("GRADLE_USER_HOME")?.let { File(it, sub) },
-        File(System.getProperty("user.home"), ".gradle/$sub"))
-    val srg = roots.filter { it.isDirectory }.flatMap { it.walkTopDown().filter { f -> f.isFile && f.name == "mcp-srg.srg" }.toList() }
-        .firstOrNull()
-    if (srg != null) {
-        srg.forEachLine { line ->
-            when {
-                line.startsWith("MD: ") -> {
-                    val parts = line.split(' ')
-                    val slash = parts[1].lastIndexOf('/')
-                    val srgSlash = parts[3].lastIndexOf('/')
-                    val owner = parts[1].substring(0, slash)
-                    val name = parts[1].substring(slash + 1)
-                    forge1201Methods["$owner.$name${parts[2]}"] = parts[3].substring(srgSlash + 1)
+private val forge1201DescriptorClass = Regex("L([^;]+);")
+private val forge1201LinePrefix = Regex("^\\d+:\\d+:")
+
+private fun proguardTypeToDescriptor(javaType: String): String {
+    var arrayDims = 0
+    var base = javaType
+    while (base.endsWith("[]")) {
+        arrayDims++
+        base = base.substring(0, base.length - 2)
+    }
+    val primitive = when (base) {
+        "void" -> "V"
+        "boolean" -> "Z"
+        "byte" -> "B"
+        "char" -> "C"
+        "short" -> "S"
+        "int" -> "I"
+        "long" -> "J"
+        "float" -> "F"
+        "double" -> "D"
+        else -> "L${base.replace('.', '/')};"
+    }
+    return if (arrayDims == 0) primitive else "[".repeat(arrayDims) + primitive
+}
+
+private fun remapDescriptor(descriptor: String, classMap: Map<String, String>): String {
+    return forge1201DescriptorClass.replace(descriptor) { match ->
+        val cls = match.groupValues[1]
+        "L${classMap[cls] ?: cls};"
+    }
+}
+
+private fun generateForge1201SrgFile(mcpConfigZip: File, clientMappingsFile: File, outputFile: File) {
+    val officialToObfClass = HashMap<String, String>(16_384)
+    val obfToOfficialClass = HashMap<String, String>(16_384)
+
+    // Pass 1: build official <-> obfuscated class map from Mojang ProGuard client mappings.
+    clientMappingsFile.forEachLine(Charsets.UTF_8) { rawLine ->
+        if (rawLine.isEmpty() || rawLine.startsWith("#") || rawLine.startsWith(" ")) return@forEachLine
+        val arrow = rawLine.indexOf(" -> ")
+        if (arrow < 0 || !rawLine.endsWith(":")) return@forEachLine
+        val official = rawLine.substring(0, arrow).replace('.', '/')
+        val obf = rawLine.substring(arrow + 4, rawLine.length - 1).replace('.', '/')
+        officialToObfClass[official] = obf
+        obfToOfficialClass[obf] = official
+    }
+
+    // Pass 2: build obfuscated -> official field and method tables.
+    val obfFields = HashMap<String, String>(65_536)
+    val obfMethods = HashMap<String, Pair<String, String>>(131_072)
+    var currentObfClass: String? = null
+    clientMappingsFile.forEachLine(Charsets.UTF_8) { rawLine ->
+        if (rawLine.isEmpty() || rawLine.startsWith("#")) return@forEachLine
+        if (!rawLine.startsWith(" ")) {
+            val arrow = rawLine.indexOf(" -> ")
+            currentObfClass = if (arrow >= 0 && rawLine.endsWith(":")) {
+                rawLine.substring(arrow + 4, rawLine.length - 1).replace('.', '/')
+            } else {
+                null
+            }
+            return@forEachLine
+        }
+        val ownerObf = currentObfClass ?: return@forEachLine
+        val trimmed = rawLine.trim()
+        val arrow = trimmed.indexOf(" -> ")
+        if (arrow < 0) return@forEachLine
+        val left = trimmed.substring(0, arrow)
+        val obfName = trimmed.substring(arrow + 4)
+        val openParen = left.indexOf('(')
+        if (openParen >= 0) {
+            val closeParen = left.lastIndexOf(')')
+            val prefix = forge1201LinePrefix.replaceFirst(left.substring(0, openParen), "")
+            val space = prefix.indexOf(' ')
+            val returnType = prefix.substring(0, space)
+            val officialName = prefix.substring(space + 1)
+            val paramsStr = left.substring(openParen + 1, closeParen)
+            val officialDesc = buildString {
+                append('(')
+                if (paramsStr.isNotEmpty()) {
+                    for (param in paramsStr.split(',')) {
+                        append(proguardTypeToDescriptor(param))
+                    }
                 }
-                line.startsWith("FD: ") -> {
-                    val parts = line.split(' ')
-                    val slash = parts[1].lastIndexOf('/')
-                    val srgSlash = parts[2].lastIndexOf('/')
-                    val owner = parts[1].substring(0, slash)
-                    val name = parts[1].substring(slash + 1)
-                    forge1201Fields["$owner.$name"] = parts[2].substring(srgSlash + 1)
-                }
+                append(')')
+                append(proguardTypeToDescriptor(returnType))
+            }
+            val obfDesc = remapDescriptor(officialDesc, officialToObfClass)
+            obfMethods["$ownerObf.$obfName$obfDesc"] = officialName to officialDesc
+        } else {
+            val space = left.indexOf(' ')
+            if (space >= 0) {
+                val officialName = left.substring(space + 1)
+                obfFields["$ownerObf.$obfName"] = officialName
             }
         }
-    } else {
-        // Fresh builds (such as CI) never invoke runClient, so slime-launcher has not written mcp-srg.srg.
-        // Mavenizer already produces the exact official -> SRG tsrg2 file during :forge:1.20.1 configuration.
-        val mavenizerDir = rootProject.file(".gradle/mavenizer/repo/net/minecraft/mappings_official")
-        val tsrgGz = if (mavenizerDir.isDirectory) {
-            mavenizerDir.walkTopDown()
-                .filter { it.isFile && it.name.startsWith("mappings_official-1.20.1-") && it.name.endsWith("-map2srg.tsrg.gz") }
-                .firstOrNull()
-        } else {
-            null
-        } ?: error("mcp-srg.srg not found under ${roots.joinToString()} and map2srg.tsrg.gz not found under $mavenizerDir")
-        GZIPInputStream(tsrgGz.inputStream()).bufferedReader(Charsets.UTF_8).use { reader ->
-            var currentOwner: String? = null
-            reader.forEachLine { line ->
-                if (line.isEmpty() || line.startsWith("tsrg2 ")) return@forEachLine
+    }
+
+    // Pass 3: join with MCPConfig config/joined.tsrg (obf -> srg) and emit official -> srg SRG lines.
+    outputFile.parentFile.mkdirs()
+    ZipFile(mcpConfigZip).use { zip ->
+        val joinedEntry = zip.getEntry("config/joined.tsrg")
+            ?: throw GradleException("config/joined.tsrg not found in ${mcpConfigZip.name}")
+        outputFile.bufferedWriter(Charsets.UTF_8).use { writer ->
+            var curObf: String? = null
+            var curOfficial: String? = null
+            zip.getInputStream(joinedEntry).bufferedReader(Charsets.UTF_8).forEachLine { line ->
+                if (line.isEmpty() || line.startsWith("tsrg2 ") || line.startsWith("\t\t")) return@forEachLine
                 if (!line.startsWith("\t")) {
-                    currentOwner = line.substringBefore(' ')
-                } else if (!line.startsWith("\t\t")) {
-                    val owner = currentOwner ?: return@forEachLine
-                    val parts = line.substring(1).split(' ')
-                    when (parts.size) {
-                        2 -> forge1201Fields["$owner.${parts[0]}"] = parts[1]
-                        3 -> forge1201Methods["$owner.${parts[0]}${parts[1]}"] = parts[2]
+                    val obfClass = line.substringBefore(' ')
+                    curObf = obfClass
+                    curOfficial = obfToOfficialClass[obfClass]
+                    return@forEachLine
+                }
+                val ownerObf = curObf ?: return@forEachLine
+                val ownerOfficial = curOfficial ?: return@forEachLine
+                val parts = line.substring(1).split(' ')
+                when (parts.size) {
+                    3 -> {
+                        val obfField = parts[0]
+                        val srgField = parts[1]
+                        val officialField = obfFields["$ownerObf.$obfField"] ?: obfField
+                        writer.write("FD: $ownerOfficial/$officialField $ownerOfficial/$srgField\n")
+                    }
+                    4 -> {
+                        val obfMethod = parts[0]
+                        val obfDesc = parts[1]
+                        val srgMethod = parts[2]
+                        val mapped = obfMethods["$ownerObf.$obfMethod$obfDesc"]
+                        val officialMethod = mapped?.first ?: obfMethod
+                        val officialDesc = mapped?.second ?: remapDescriptor(obfDesc, obfToOfficialClass)
+                        writer.write("MD: $ownerOfficial/$officialMethod $officialDesc $ownerOfficial/$srgMethod $officialDesc\n")
                     }
                 }
             }
         }
     }
-    // Same lookup order as mcp-srg.srg: GRADLE_USER_HOME first, then ~/.gradle.
-    val recompiled = "caches/minecraftforge/forgegradle/mavenizer/caches/forge/net/minecraftforge/forge/1.20.1-47.4.29/official/1.20.1/recompiled.jar"
-    val named = listOfNotNull(System.getenv("GRADLE_USER_HOME")?.let { File(it, recompiled) },
-        File(System.getProperty("user.home"), ".gradle/$recompiled")).firstOrNull { it.isFile }
-        ?: error("recompiled.jar for Forge 1.20.1 not found under GRADLE_USER_HOME or ~/.gradle")
-    ZipInputStream(named.inputStream()).use { zip ->
-        var entry = zip.nextEntry
-        while (entry != null) {
-            if (entry.name.endsWith(".class")) {
-                recordForge1201Parents(zip.readBytes())
+}
+
+private fun forge1201Load(srg: File, classpathJars: Collection<File>) {
+    forge1201Methods.clear()
+    forge1201Fields.clear()
+    forge1201Parents.clear()
+    if (!srg.isFile) {
+        throw GradleException("Generated Forge 1.20.1 SRG mapping file not found: ${srg.absolutePath}")
+    }
+    srg.forEachLine { line ->
+        when {
+            line.startsWith("MD: ") -> {
+                val parts = line.split(' ')
+                val slash = parts[1].lastIndexOf('/')
+                val srgSlash = parts[3].lastIndexOf('/')
+                val owner = parts[1].substring(0, slash)
+                val name = parts[1].substring(slash + 1)
+                forge1201Methods["$owner.$name${parts[2]}"] = parts[3].substring(srgSlash + 1)
             }
-            entry = zip.nextEntry
+            line.startsWith("FD: ") -> {
+                val parts = line.split(' ')
+                val slash = parts[1].lastIndexOf('/')
+                val srgSlash = parts[2].lastIndexOf('/')
+                val owner = parts[1].substring(0, slash)
+                val name = parts[1].substring(slash + 1)
+                forge1201Fields["$owner.$name"] = parts[2].substring(srgSlash + 1)
+            }
+        }
+    }
+    for (entryFile in classpathJars) {
+        if (entryFile.isFile && entryFile.name.endsWith(".jar")) {
+            ZipFile(entryFile).use { zip ->
+                val entries = zip.entries()
+                while (entries.hasMoreElements()) {
+                    val entry = entries.nextElement()
+                    if (!entry.isDirectory && entry.name.endsWith(".class") &&
+                        !entry.name.startsWith("META-INF/") && !entry.name.endsWith("module-info.class")) {
+                        zip.getInputStream(entry).use { recordForge1201Parents(it.readBytes()) }
+                    }
+                }
+            }
+        } else if (entryFile.isDirectory) {
+            entryFile.walkTopDown()
+                .filter { it.isFile && it.name.endsWith(".class") && !it.name.endsWith("module-info.class") }
+                .forEach { classFile -> recordForge1201Parents(classFile.readBytes()) }
         }
     }
 }
@@ -134,23 +246,11 @@ private fun forge1201Field(owner: String, name: String): String {
     return name
 }
 
-private val forge1201Remapper: Remapper = object : Remapper() {
-    override fun mapMethodName(owner: String, name: String, descriptor: String): String {
-        forge1201Load()
-        return forge1201Method(owner, name, descriptor)
-    }
-
-    override fun mapFieldName(owner: String, name: String, descriptor: String): String {
-        forge1201Load()
-        return forge1201Field(owner, name)
-    }
-}
-
 private val srgLeftovers = linkedSetOf<String>()
 
-private fun rewriteForge1201MixinTargets(jar: File) {
+private fun rewriteForge1201MixinTargets(jar: File, srgFile: File, classpathJars: Collection<File>) {
     srgLeftovers.clear()
-    forge1201Load()
+    forge1201Load(srgFile, classpathJars)
     // A screen or widget can inherit its Minecraft methods through a shared mod class.
     ZipFile(jar).use { zip ->
         zip.entries().asSequence().filter { it.name.startsWith("dev/quarkos/capes/") && it.name.endsWith(".class") }.forEach { entry ->
@@ -203,7 +303,6 @@ private fun forge1201Override(superName: String, interfaces: List<String>, name:
 }
 
 private fun rewriteQuarkosClass(name: String, bytes: ByteArray): ByteArray {
-    forge1201Load()
     val internal = name.removeSuffix(".class")
     var superName = "java/lang/Object"
     val interfaces = ArrayList<String>()
@@ -277,7 +376,6 @@ private fun noteOfficial(from: String, owner: String, member: String, descriptor
 
 /** Mixin annotations name the runtime method. Forge 1.20.1's installer jar is SRG and loads no refmap. */
 private fun rewriteMixinAnnotations(bytes: ByteArray): ByteArray {
-    forge1201Load()
     val targets = ArrayList<String>()
     ClassReader(bytes).accept(object : ClassVisitor(Opcodes.ASM9) {
         override fun visitAnnotation(descriptor: String?, visible: Boolean): AnnotationVisitor? {
@@ -705,6 +803,58 @@ side = "CLIENT"
         }
     }
 
+    val forge1201SrgFile = layout.buildDirectory.file("generated/forge1201/mcp-srg.srg")
+    val generateForge1201SrgMappings = if (minecraftVersion == "1.20.1") {
+        val mcpConfig1201 = configurations.create("mcpConfig1201") {
+            isCanBeResolved = true
+            isCanBeConsumed = false
+            isTransitive = false
+        }
+        dependencies {
+            add("mcpConfig1201", "de.oceanlabs.mcp:mcp_config:1.20.1-20230612.114412@zip")
+        }
+        val clientMappingsUrl = "https://piston-data.mojang.com/v1/objects/6c48521eed01fe2e8ecdadbd5ae348415f3c47da/client.txt"
+        val clientMappingsSha1 = "6c48521eed01fe2e8ecdadbd5ae348415f3c47da"
+        val clientMappingsFile = layout.buildDirectory.file("generated/forge1201/client.txt")
+        val downloadForge1201ClientMappings = tasks.register("downloadForge1201ClientMappings") {
+            inputs.property("url", clientMappingsUrl)
+            inputs.property("sha1", clientMappingsSha1)
+            outputs.file(clientMappingsFile)
+            val outFile = clientMappingsFile
+            doLast {
+                val bytes = URI(clientMappingsUrl).toURL().openStream().use { it.readBytes() }
+                val actualSha1 = MessageDigest.getInstance("SHA-1").digest(bytes)
+                    .joinToString("") { "%02x".format(it.toInt() and 0xff) }
+                if (actualSha1 != clientMappingsSha1) {
+                    throw GradleException(
+                        "Mojang 1.20.1 client mappings SHA-1 mismatch: expected $clientMappingsSha1, got $actualSha1"
+                    )
+                }
+                val dest = outFile.get().asFile
+                dest.parentFile.mkdirs()
+                dest.writeBytes(bytes)
+            }
+        }
+        tasks.register("generateForge1201SrgMappings") {
+            dependsOn(downloadForge1201ClientMappings)
+            inputs.files(mcpConfig1201)
+            inputs.file(clientMappingsFile)
+            outputs.file(forge1201SrgFile)
+            val mcpConfigFiles = mcpConfig1201
+            val mappingsIn = clientMappingsFile
+            val srgOut = forge1201SrgFile
+            doLast {
+                generateForge1201SrgFile(
+                    mcpConfigFiles.singleFile,
+                    mappingsIn.get().asFile,
+                    srgOut.get().asFile
+                )
+            }
+        }
+    } else {
+        null
+    }
+
     tasks.named<Jar>("jar") {
         dependsOn(prepareJarJar)
         doFirst {
@@ -719,7 +869,19 @@ side = "CLIENT"
             attributes["MixinConfigs"] = "quarkos_capes.mixins.json"
         }
         if (minecraftVersion == "1.20.1") {
-            doLast { rewriteForge1201MixinTargets(archiveFile.get().asFile) }
+            val srgTask = generateForge1201SrgMappings!!
+            val srgOut = forge1201SrgFile
+            val compileClasspath = configurations.named("compileClasspath")
+            dependsOn(srgTask)
+            inputs.file(srgOut)
+            inputs.files(compileClasspath)
+            doLast {
+                rewriteForge1201MixinTargets(
+                    archiveFile.get().asFile,
+                    srgOut.get().asFile,
+                    compileClasspath.get().files
+                )
+            }
         }
         if (releaseBuild) {
             exclude("dev/quarkos/capes/client/harness/**")
