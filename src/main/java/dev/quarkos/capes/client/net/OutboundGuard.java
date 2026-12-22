@@ -21,7 +21,6 @@ public final class OutboundGuard {
             "api.minecraftcapes.net", "cdn.minecraftcapes.net", "minecraftcapes.net");
     public static final Set<String> COSMETICA_HOSTS = Set.of(
             "api.cosmetica.cc", "textures.cosmetica.cc", "cdn.cosmetica.cc", "cosmetica.cc");
-    public static final Set<String> CLOAKSPLUS_HOSTS = Set.of("161.35.130.99");
 
     public static final class OfflineException extends IOException {
         public OfflineException() {
@@ -72,7 +71,7 @@ public final class OutboundGuard {
         if (uri == null || settings == null) {
             return false;
         }
-        if (ServiceUrl.sameOrigin(url, settings.baseUrl)) {
+        if (!ServiceUrl.insecure(url) && ServiceUrl.sameOrigin(url, settings.baseUrl)) {
             return true;
         }
         String scheme = uri.getScheme().toLowerCase(Locale.ROOT);
@@ -84,9 +83,6 @@ public final class OutboundGuard {
             }
             return allowedProviderHttpsHost(host, settings);
         }
-        if ("http".equals(scheme) && port == 80) {
-            return allowedProviderHttpHost(host, settings);
-        }
         return false;
     }
 
@@ -97,7 +93,8 @@ public final class OutboundGuard {
             return false;
         }
         ClientSettings settings = ClientSettings.get();
-        if (ServiceUrl.sameOrigin(url, serviceBase) || ServiceUrl.sameOrigin(url, settings.baseUrl)) {
+        if (!ServiceUrl.insecure(url)
+                && (ServiceUrl.sameOrigin(url, serviceBase) || ServiceUrl.sameOrigin(url, settings.baseUrl))) {
             return true;
         }
         String scheme = uri.getScheme().toLowerCase(Locale.ROOT);
@@ -135,17 +132,7 @@ public final class OutboundGuard {
         if (settings.enableMinecraftCapesMod && MINECRAFTCAPES_HOSTS.contains(host)) {
             return true;
         }
-        if (settings.enableCosmetica && COSMETICA_HOSTS.contains(host)) {
-            return true;
-        }
-        return settings.enableCloaksPlus && CLOAKSPLUS_HOSTS.contains(host);
-    }
-
-    private static boolean allowedProviderHttpHost(String host, ClientSettings settings) {
-        if (settings.enableOptifine && OPTIFINE_HOSTS.contains(host)) {
-            return true;
-        }
-        return settings.enableCloaksPlus && CLOAKSPLUS_HOSTS.contains(host);
+        return settings.enableCosmetica && COSMETICA_HOSTS.contains(host);
     }
 
     private static URI parseHttpUri(String value) {

@@ -31,7 +31,6 @@ class OutboundGuardTest {
     private boolean prevLabyMod;
     private boolean prevMinecraftCapes;
     private boolean prevCosmetica;
-    private boolean prevCloaksPlus;
 
     @BeforeEach
     void saveSettings() {
@@ -42,7 +41,6 @@ class OutboundGuardTest {
         prevLabyMod = s.enableLabyMod;
         prevMinecraftCapes = s.enableMinecraftCapesMod;
         prevCosmetica = s.enableCosmetica;
-        prevCloaksPlus = s.enableCloaksPlus;
 
         s.localOnly = true;
         s.baseUrl = CapeCalls.DEFAULT_SERVICE_URL;
@@ -50,7 +48,6 @@ class OutboundGuardTest {
         s.enableLabyMod = false;
         s.enableMinecraftCapesMod = false;
         s.enableCosmetica = false;
-        s.enableCloaksPlus = false;
     }
 
     @AfterEach
@@ -62,7 +59,6 @@ class OutboundGuardTest {
         s.enableLabyMod = prevLabyMod;
         s.enableMinecraftCapesMod = prevMinecraftCapes;
         s.enableCosmetica = prevCosmetica;
-        s.enableCloaksPlus = prevCloaksPlus;
     }
 
     @Test
@@ -174,7 +170,7 @@ class OutboundGuardTest {
             assertThrows(OutboundGuard.BlockedRequestException.class,
                     () -> CapeHttp.exchange(new Request.Builder().url("https://evil.example/cape.png").get().build(), false));
             assertThrows(OutboundGuard.BlockedRequestException.class,
-                    () -> CapeHttp.exchange(new Request.Builder().url("http://s.optifine.net/capes/Steve.png").get().build(), false));
+                    () -> CapeHttp.exchange(new Request.Builder().url("https://s.optifine.net/capes/Steve.png").get().build(), false));
             assertThrows(OutboundGuard.BlockedRequestException.class,
                     () -> CapeHttp.labyHit("file:///etc/passwd"));
 
@@ -258,12 +254,13 @@ class OutboundGuardTest {
         }
         s.baseUrl = "https://api.emilioschwaiger.com";
 
-        // Optional providers: disabled -> blocked; enabled -> allowed; disabled again -> blocked.
-        assertFalse(OutboundGuard.isAllowedOutbound("http://s.optifine.net/capes/Steve.png", s));
+        // Optional providers: disabled -> blocked; enabled -> allowed (HTTPS only); disabled again -> blocked.
+        assertFalse(OutboundGuard.isAllowedOutbound("https://s.optifine.net/capes/Steve.png", s));
         s.enableOptifine = true;
-        assertTrue(OutboundGuard.isAllowedOutbound("http://s.optifine.net/capes/Steve.png", s));
-        s.enableOptifine = false;
+        assertTrue(OutboundGuard.isAllowedOutbound("https://s.optifine.net/capes/Steve.png", s));
         assertFalse(OutboundGuard.isAllowedOutbound("http://s.optifine.net/capes/Steve.png", s));
+        s.enableOptifine = false;
+        assertFalse(OutboundGuard.isAllowedOutbound("https://s.optifine.net/capes/Steve.png", s));
 
         assertFalse(OutboundGuard.isAllowedOutbound("https://cdn.minecraftcapes.net/cape.png", s));
         s.enableMinecraftCapesMod = true;
@@ -281,11 +278,12 @@ class OutboundGuardTest {
         s.enableCosmetica = false;
         assertFalse(OutboundGuard.isAllowedOutbound("https://textures.cosmetica.cc/cloak.png", s));
 
+        // Removed Cloaks+ host and insecure remote HTTP baseUrl are never allowed.
         assertFalse(OutboundGuard.isAllowedOutbound("http://161.35.130.99/capes/Steve.png", s));
-        s.enableCloaksPlus = true;
-        assertTrue(OutboundGuard.isAllowedOutbound("http://161.35.130.99/capes/Steve.png", s));
-        s.enableCloaksPlus = false;
-        assertFalse(OutboundGuard.isAllowedOutbound("http://161.35.130.99/capes/Steve.png", s));
+        assertFalse(OutboundGuard.isAllowedOutbound("https://161.35.130.99/capes/Steve.png", s));
+        s.baseUrl = "http://service.test";
+        assertFalse(OutboundGuard.isAllowedOutbound("http://service.test/v1/health", s));
+        s.baseUrl = "https://api.emilioschwaiger.com";
     }
 
     @Test
