@@ -79,6 +79,7 @@ public final class QuarkosCapes implements ClientModInitializer {
             CapeBook.preview = false;
             CapeBook.draft = null;
             CapeBook.previewState = null;
+            CapeDraw.clearPreview();
         }
         if (dev.quarkos.capes.DevFlags.HARNESS) {
             if (Boolean.getBoolean("quarkos_capes.store")) {
