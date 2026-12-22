@@ -261,11 +261,6 @@ public final class CapeGalleryScreen extends CapeBrowserScreen<CapeGalleryScreen
     }
 
     @Override
-    protected boolean thumbnailCarriesPreview(Row row) {
-        return true;
-    }
-
-    @Override
     protected void requestPreview(Row row, Consumer<OwnerCape> ready, Consumer<String> error) {
         if (row.sample() != null) ready.accept(CapeThumbs.sample(row.sample()));
         else CapeHttp.open(row.entry().id(), opened -> ready.accept(CapeHttp.owner(opened.detail(), opened.png())), error);

@@ -25,14 +25,40 @@ final class CapeThumbs {
         };
     }
 
+    record Meta(boolean animateFrames, int frameCount, int frameWidth, int frameHeight, int[] frameDelayMs,
+                StripFrames.Timeline timeline) {
+        Meta(boolean animateFrames, int frameCount, int frameWidth, int frameHeight, int[] frameDelayMs) {
+            this(animateFrames, frameCount, frameWidth, frameHeight, frameDelayMs, StripFrames.Timeline.of(frameDelayMs));
+        }
+
+        static Meta from(OwnerCape cape) {
+            if (cape == null) return null;
+            int count = Math.max(1, cape.frameCount);
+            int[] delays = cape.frameDelayMs == null ? new int[] {100} : cape.frameDelayMs.clone();
+            return new Meta(cape.animateFrames, count, cape.frameWidth, cape.frameHeight, delays, cape.timeline());
+        }
+    }
+
+    static boolean isVertical(int imageWidth, int imageHeight, Meta meta) {
+        if (meta == null) return false;
+        int frames = Math.max(1, meta.frameCount());
+        if (frames <= 1 || imageHeight % frames != 0) return false;
+        if (imageHeight / frames == meta.frameHeight() && imageWidth == meta.frameWidth()) return true;
+        return meta.frameWidth() > 0 && meta.frameHeight() > 0
+                && (long) imageHeight * meta.frameWidth() == (long) imageWidth * meta.frameHeight() * frames;
+    }
+
     static void draw(GuiGraphics graphics, Rect area, CapeTextures.Image image, OwnerCape cape) {
-        if (image == null || cape == null) return;
+        draw(graphics, area, image, Meta.from(cape));
+    }
+
+    static void draw(GuiGraphics graphics, Rect area, CapeTextures.Image image, Meta meta) {
+        if (image == null || meta == null) return;
         int scale = Math.min(area.width() / FACE_WIDTH, area.height() / FACE_HEIGHT);
         if (scale < 1) return;
-        int frames = Math.max(1, cape.frameCount);
+        int frames = Math.max(1, meta.frameCount());
         int frameWidth = image.width(), frameHeight = image.height();
-        boolean vertical = frames > 1 && image.height() / frames == cape.frameHeight
-                && image.width() == cape.frameWidth && image.height() % frames == 0;
+        boolean vertical = isVertical(image.width(), image.height(), meta);
         if (vertical) {
             frameHeight /= frames;
         } else if (frames > 1 && image.width() % frames == 0) {
@@ -41,8 +67,8 @@ final class CapeThumbs {
             frames = 1;
         }
 
-        int frame = cape.animateFrames && frames > 1
-                ? Math.floorMod(cape.timeline().index(System.currentTimeMillis()), frames) : 0;
+        int frame = meta.animateFrames() && frames > 1
+                ? Math.floorMod(meta.timeline().index(System.currentTimeMillis()), frames) : 0;
         int width = FACE_WIDTH * scale;
         int height = FACE_HEIGHT * scale;
         McBridge.capeThumb(graphics, image.id(), area.centerX() - width / 2, area.centerY() - height / 2,

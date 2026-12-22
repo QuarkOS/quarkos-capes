@@ -187,6 +187,7 @@ public final class SiteApi {
             if (texture == null) return;
             CapeBook.remote(id,new CapeBook.Remote(cape.style,cape.animateFrames,cape.frameCount,cape.frameWidth,cape.frameHeight,cape.frameDelayMs,cape.modelJson,"accepted"));
             CapeBook.remoteSource(id,item.source()); REMOTE.put(id,identity);
+            CapeBook.provider(id, null);
         }, ignored -> { if (request == remoteGeneration) PENDING_IMAGES.remove(id, identity); });
     }
 }

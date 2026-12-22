@@ -235,15 +235,6 @@ public final class BrowseScreen extends CapeBrowserScreen<CatalogClient.Item> {
         }, error);
     }
 
-    public static boolean reusablePreview(CatalogClient.Item item) {
-        return item != null && LabyGallery.SOURCE.equals(item.source());
-    }
-
-    @Override
-    protected boolean thumbnailCarriesPreview(CatalogClient.Item item) {
-        return reusablePreview(item);
-    }
-
     @Override
     protected void requestThumbnail(CatalogClient.Item item, Consumer<OwnerCape> ready, Consumer<String> error) {
         catalog.image(item, png -> ready.accept(SiteApi.owner(item, png)), error);

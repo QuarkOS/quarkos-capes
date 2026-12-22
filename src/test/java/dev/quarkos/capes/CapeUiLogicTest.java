@@ -1,9 +1,6 @@
 package dev.quarkos.capes;
 
 import dev.quarkos.capes.client.net.CapeHttp;
-import dev.quarkos.capes.client.net.CatalogClient;
-import dev.quarkos.capes.client.net.LabyGallery;
-import dev.quarkos.capes.client.screen.BrowseScreen;
 import dev.quarkos.capes.client.screen.CapeGalleryScreen;
 import dev.quarkos.capes.client.screen.ui.CapeGridLayout;
 import dev.quarkos.capes.client.screen.ui.CapeGridLayout.Rect;
@@ -228,19 +225,5 @@ class CapeUiLogicTest {
         } finally {
             releasePoll.countDown();
         }
-    }
-
-    @Test void browsePreviewReuseAppliesToLabyModOnlyAndKeepsDetailForServiceSources() {
-        CatalogClient.Item laby = new CatalogClient.Item(LabyGallery.SOURCE, "cloak:abcdef01", "cloak", "Laby", "",
-                "flat", false, 1, 64, 32, new int[] {100}, "https://texture.laby.net/abcdef01.png", "", null, false);
-        CatalogClient.Item featured = new CatalogClient.Item(CatalogClient.FEATURED, "feat-1", "cape", "Featured", "",
-                "frames", true, 4, 64, 32, new int[] {100, 100, 100, 100}, "https://api.example/1.png", "", null, true);
-        CatalogClient.Item community = new CatalogClient.Item("ours", "comm-1", "cape", "Community", "",
-                "flat", false, 1, 64, 32, new int[] {100}, "https://api.example/2.png", "", null, false);
-
-        assertTrue(BrowseScreen.reusablePreview(laby));
-        assertFalse(BrowseScreen.reusablePreview(featured));
-        assertFalse(BrowseScreen.reusablePreview(community));
-        assertFalse(BrowseScreen.reusablePreview(null));
     }
 }

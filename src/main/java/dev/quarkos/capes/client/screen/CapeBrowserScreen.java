@@ -40,7 +40,7 @@ abstract class CapeBrowserScreen<T> extends CapeUiScreen {
     private final ArrayDeque<PageStart> history = new ArrayDeque<>();
     private final Map<String, Art> art = new HashMap<>();
     private final Set<String> requested = new HashSet<>();
-    private record Art(OwnerCape cape, CapeTextures.Image image) { }
+    private record Art(CapeThumbs.Meta meta, CapeTextures.Image image) { }
 
     private CapeGridLayout grid;
     private Rect body, details, statusLine;
@@ -79,10 +79,6 @@ abstract class CapeBrowserScreen<T> extends CapeUiScreen {
     protected void requestThumbnail(T item, BooleanSupplier stillValid, Consumer<OwnerCape> ready, Consumer<String> error) {
         if (!stillValid.getAsBoolean()) return;
         requestThumbnail(item, ready, error);
-    }
-
-    protected boolean thumbnailCarriesPreview(T item) {
-        return false;
     }
 
     protected boolean localOnly() { return ClientSettings.get().localOnly; }
@@ -229,7 +225,7 @@ abstract class CapeBrowserScreen<T> extends CapeUiScreen {
             addRenderableWidget(CapeTheme.card(title(item), creator(item), grid.card(i - start),
                     (graphics, area) -> {
                         Art image = art.get(id);
-                        if (image != null) CapeThumbs.draw(graphics, area, image.image(), image.cape());
+                        if (image != null) CapeThumbs.draw(graphics, area, image.image(), image.meta());
                     }, () -> selection.selected(id), () -> equipped(item), () -> select(item)));
             loadThumbnail(item);
         }
@@ -360,8 +356,8 @@ abstract class CapeBrowserScreen<T> extends CapeUiScreen {
         BooleanSupplier stillValid = () -> ticket == generation && !offline();
         requestThumbnail(item, stillValid, cape -> {
             if (!current(ticket) || cape.png.length == 0) return;
-            var image = CapeTextures.upload(textureKey(id), cape.png, false, false);
-            if (image != null) art.put(id, new Art(cape, image));
+            var image = CapeTextures.uploadThumbnail(textureKey(id), cape.png);
+            if (image != null) art.put(id, new Art(CapeThumbs.Meta.from(cape), image));
         }, ignored -> { });
     }
 
@@ -373,13 +369,6 @@ abstract class CapeBrowserScreen<T> extends CapeUiScreen {
         selected = item;
         draft = null;
         status = "";
-        Art loaded = thumbnailCarriesPreview(item) ? art.get(id) : null;
-        if (loaded != null && loaded.cape() != null && loaded.cape().png.length > 0) {
-            draft = loaded.cape();
-            loadingCape = false;
-            rebuild();
-            return;
-        }
         loadingCape = true;
         rebuild();
         requestPreview(item, cape -> {
