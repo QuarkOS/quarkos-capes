@@ -56,7 +56,7 @@ public final class FlowHarness {
         if (!started) {
             started=true; ClientSettings s=ClientSettings.get(); try { originalSettingsFile=Files.createTempFile("capes-flow-settings-", ".json"); Files.writeString(originalSettingsFile,s.json()); }
             catch(java.io.IOException e) { throw new java.io.UncheckedIOException(e); } s.baseUrl=System.getProperty("quarkos_capes.serverUrl",dev.quarkos.capes.client.net.CapeCalls.DEFAULT_SERVICE_URL);
-            s.localOnly=false;s.showOthers=true;s.enableOptifine=false;s.enableLabyMod=false;s.enableMinecraftCapesMod=false;s.enableCosmetica=false;s.enableCloaksPlus=false;
+            s.localOnly=false;s.showOthers=true;s.enableOptifine=false;s.enableLabyMod=false;s.enableMinecraftCapesMod=false;s.enableCosmetica=false;
             client.options.tutorialStep=net.minecraft.client.tutorial.TutorialSteps.NONE;client.getTutorial().setStep(net.minecraft.client.tutorial.TutorialSteps.NONE);
             client.options.framerateLimit().set(60);McBridge.hideHud(client, false);McBridge.showCape(client.options);McBridge.prepareWorld(client);
             ownId=HarnessAuth.offlineUuid(client.getUser().getName()).toString();McBridge.clearChat(client);McBridge.clearToasts(client);

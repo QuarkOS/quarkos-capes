@@ -170,7 +170,6 @@ public final class CapeBoard {
             case "labymod" -> settings.enableLabyMod = on;
             case "minecraftcapes" -> settings.enableMinecraftCapesMod = on;
             case "cosmetica" -> settings.enableCosmetica = on;
-            case "cloaksplus" -> settings.enableCloaksPlus = on;
             default -> {
             }
         }

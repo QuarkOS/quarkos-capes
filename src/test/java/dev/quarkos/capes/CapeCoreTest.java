@@ -290,7 +290,9 @@ class CapeCoreTest {
         var put = CapeCalls.plan(false, CapeCalls.Kind.GALLERY_PUT, CapeCalls.DEFAULT_BASE, "Steve", ID, null, ID.toString(), "", "", 8, "");
         assertEquals("PUT", put.get(0).method());
         var provider = CapeCalls.plan(false, CapeCalls.Kind.PROVIDER, CapeCalls.DEFAULT_BASE, "Steve", ID, "optifine");
-        assertTrue(provider.get(0).url().startsWith("http://s.optifine.net/capes/"));
+        assertTrue(provider.get(0).url().startsWith("https://s.optifine.net/capes/"));
+        assertFalse(CapeCalls.PROVIDERS.contains("cloaksplus"));
+        assertThrows(IllegalArgumentException.class, () -> CapeCalls.providerUrl("cloaksplus", "Steve", ID));
         assertTrue(CapeCalls.plan(false, CapeCalls.Kind.MOJANG_JOIN, CapeCalls.DEFAULT_BASE, "Steve", ID, null).get(0).url().startsWith("https://sessionserver.mojang.com/"));
     }
 
@@ -401,6 +403,20 @@ class CapeCoreTest {
     }
 
     @Test
+    void legacyConfigIgnoresCloaksPlusAndInsecureRemoteBaseUrl() throws Exception {
+        Path dir = Files.createTempDirectory("quarkos-capes-legacy");
+        Path file = dir.resolve("quarkos_capes.json");
+        Files.writeString(file, "{\"localOnly\":false,\"baseUrl\":\"http://service.test/api\",\"enableCloaksPlus\":true,\"enableOptifine\":true}");
+        ClientSettings.load(file);
+        ClientSettings loaded = ClientSettings.get();
+        assertFalse(loaded.localOnly);
+        assertTrue(loaded.enableOptifine);
+        assertFalse(loaded.providerEnabled("cloaksplus"));
+        assertEquals(CapeCalls.DEFAULT_SERVICE_URL, loaded.baseUrl);
+        ClientSettings.load(dir.resolve("missing.json"));
+    }
+
+    @Test
     void labyPlaceholderMatchesTheKnownPixels() {
         int[] pixels = new int[] {0xFF305F81, 0xFF305F90, 0xFF305F90, 0xFF305F90};
         assertTrue(LabyMark.placeholder(pixels));
@@ -468,7 +484,7 @@ class CapeCoreTest {
             int generationBefore = SiteApi.generation();
 
             CapeBook.remote(ID, new CapeBook.Remote("flat", false, 1, 64, 32, new int[] {100}, null, "accepted"));
-            CapeBook.textureKey(ID);
+            ((Map<UUID, String>) getStatic(CapeBook.class, "TEXTURE_KEYS")).put(ID, "remote/" + ID);
             CapeBook.provider(ID, "provider/" + ID, "optifine");
 
             // Use GET (HTTP) for board toggle test and POST with bearer (PRIVATE_HTTP) for settings reload test.
@@ -523,6 +539,8 @@ class CapeCoreTest {
             assertEquals("", getStatic(SiteApi.class, "config"));
             assertTrue(SiteApi.generation() > generationBefore);
             assertNull(CapeBook.remote(ID));
+            assertTrue(((Map<?, ?>) getStatic(CapeBook.class, "TEXTURE_KEYS")).isEmpty());
+            assertTrue(((Map<?, ?>) getStatic(CapeBook.class, "PROVIDER")).isEmpty());
 
             // User-initiated cancellation should not poison health backoff when returning online.
             CapeBoard.localOnly(false);
@@ -532,6 +550,46 @@ class CapeCoreTest {
             server.stop(0);
             executor.shutdownNow();
             ClientSettings.load(tempDir.resolve("missing.json"));
+            Files.deleteIfExists(tempDir.resolve("quarkos_capes.json"));
+            Files.deleteIfExists(tempDir);
+        }
+    }
+
+    @Test
+    void rawThrowsOfflineFailureWhenToggledOfflineMidRequest() throws Exception {
+        HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        server.setExecutor(Executors.newCachedThreadPool());
+        server.createContext("/v1/health", exchange -> {
+            byte[] body = "{\"api\":1,\"ok\":true}".getBytes(StandardCharsets.UTF_8);
+            exchange.getResponseHeaders().set("Content-Type", "application/json");
+            exchange.sendResponseHeaders(200, body.length);
+            exchange.getResponseBody().write(body);
+            exchange.close();
+        });
+        server.createContext("/external.png", exchange -> {
+            ClientSettings.get().localOnly = true;
+            byte[] body = Samples.cloakPng();
+            exchange.getResponseHeaders().set("Content-Type", "image/png");
+            exchange.sendResponseHeaders(200, body.length);
+            exchange.getResponseBody().write(body);
+            exchange.close();
+        });
+        server.start();
+        Path tempDir = Files.createTempDirectory("quarkos-capes-raw-offline");
+        try {
+            String baseUrl = "http://127.0.0.1:" + server.getAddress().getPort();
+            ClientSettings settings = ClientSettings.get();
+            settings.localOnly = false;
+            settings.baseUrl = baseUrl;
+
+            CatalogClient.Failure failure = assertThrows(CatalogClient.Failure.class,
+                    () -> CapeHttp.siteImage(baseUrl, "http://localhost:" + server.getAddress().getPort() + "/external.png"));
+            assertEquals(0, failure.status);
+            assertEquals("offline", failure.key);
+        } finally {
+            server.stop(0);
+            ClientSettings.load(tempDir.resolve("missing.json"));
+            Files.deleteIfExists(tempDir);
         }
     }
 
