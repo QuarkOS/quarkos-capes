@@ -11,17 +11,18 @@ import dev.quarkos.capes.client.local.Samples;
 
 import java.io.ByteArrayInputStream;
 import java.util.Arrays;
-import java.util.Map;
-import java.util.concurrent.ConcurrentHashMap;
+import java.util.List;
 
 /** Memory-only textures. Nothing from a provider is written to disk. */
 public final class CapeTextures {
     public record Image(Identifier id, int width, int height, boolean vertical, int frames, boolean elytra, boolean capeBox) {
     }
 
-    private static final Map<String, Image> IMAGES = new ConcurrentHashMap<>();
-    /** One vanilla-sized frame texture per strip frame, when {@code capeBox} is set. */
-    private static final Map<String, Identifier[]> BOX_FRAMES = new ConcurrentHashMap<>();
+    static final long MAX_THUMBNAIL_PIXELS = 262_144L;
+
+    private record Entry(Image image, Identifier[] boxFrames) { }
+
+    private static final TexturePixelLru<Entry> CACHE = new TexturePixelLru<>();
     private static int salt;
     private static final Identifier BANDS = McBridge.id("textures/cape/bands.png");
     private static final Identifier SLIDE = McBridge.id("textures/cape/slide.png");
@@ -31,11 +32,17 @@ public final class CapeTextures {
     }
 
     public static Image get(String key) {
-        return IMAGES.get(key);
+        Entry entry = CACHE.get(key);
+        return entry == null ? null : entry.image();
     }
 
     public static Image upload(String key, byte[] png, boolean animated, boolean laby) {
         return upload(key, png, animated, laby, false);
+    }
+
+    /** Uploads a bounded thumbnail texture, downscaling oversized images before GPU upload. */
+    public static Image uploadThumbnail(String key, byte[] png) {
+        return upload(key, png, false, false, false, true);
     }
 
     /**
@@ -44,6 +51,10 @@ public final class CapeTextures {
      * A vertical strip is split into one texture per frame so the box can show each frame.
      */
     public static Image upload(String key, byte[] png, boolean animated, boolean laby, boolean capeBox) {
+        return upload(key, png, animated, laby, capeBox, false);
+    }
+
+    private static Image upload(String key, byte[] png, boolean animated, boolean laby, boolean capeBox, boolean thumbnail) {
         com.mojang.blaze3d.systems.RenderSystem.assertOnRenderThread();
         NativeImage read = null;
         try {
@@ -60,19 +71,37 @@ public final class CapeTextures {
             int width = read.getWidth();
             int height = read.getHeight();
             if (capeBox && frames > 1) {
+                long pixels = (long) width * height;
+                evict(CACHE.evictToFit(key, pixels));
                 Identifier[] parts = splitFrames(key, read, frames);
-                clear(key);
-                BOX_FRAMES.put(key, parts);
                 Image stored = new Image(parts[0], width, height / frames, true, frames, false, true);
-                IMAGES.put(key, stored);
+                Entry replaced = CACHE.put(key, new Entry(stored, parts), pixels);
+                if (replaced != null) {
+                    invalidateSkinCaches();
+                    releaseEntry(replaced);
+                }
                 return stored;
             }
             // Release the previous texture only after a replacement has decoded successfully.
             Identifier bundled = bundled(png);
             Identifier id;
+            long pixels;
             if (bundled != null) {
                 id = bundled;
+                pixels = 0L;
             } else {
+                if (thumbnail) {
+                    int[] target = thumbnailDimensions(width, height);
+                    if (target[0] != width || target[1] != height) {
+                        NativeImage scaled = downscale(read, target[0], target[1]);
+                        read.close();
+                        read = scaled;
+                        width = target[0];
+                        height = target[1];
+                    }
+                }
+                pixels = (long) width * height;
+                evict(CACHE.evictToFit(key, pixels));
                 NativeImage image = read;
                 read = null;
                 id = McBridge.id("cape/" + Integer.toUnsignedString(key.hashCode()) + "_" + (salt++));
@@ -80,8 +109,11 @@ public final class CapeTextures {
             }
             boolean elytra = frames == 1 && width == height * 2;
             Image stored = new Image(id, width, height, vertical, frames, elytra, capeBox);
-            clear(key);
-            IMAGES.put(key, stored);
+            Entry replaced = CACHE.put(key, new Entry(stored, null), pixels);
+            if (replaced != null) {
+                invalidateSkinCaches();
+                releaseEntry(replaced);
+            }
             return stored;
         } catch (Exception ignored) {
             return null;
@@ -92,12 +124,13 @@ public final class CapeTextures {
 
     /** The frame the vanilla cape box should sample. A single image returns its own id. */
     public static Identifier frame(String key, int index) {
-        Identifier[] frames = BOX_FRAMES.get(key);
+        Entry entry = CACHE.get(key);
+        if (entry == null) return null;
+        Identifier[] frames = entry.boxFrames();
         if (frames != null && frames.length > 0) {
             return frames[Math.floorMod(index, frames.length)];
         }
-        Image image = IMAGES.get(key);
-        return image == null ? null : image.id();
+        return entry.image().id();
     }
 
     public static Identifier bandsTexture() {
@@ -113,15 +146,66 @@ public final class CapeTextures {
     }
 
     public static void clear(String key) {
+        com.mojang.blaze3d.systems.RenderSystem.assertOnRenderThread();
+        Entry old = CACHE.remove(key);
+        if (old != null) {
+            invalidateSkinCaches();
+            releaseEntry(old);
+        }
+    }
+
+    static int[] thumbnailDimensions(int width, int height) {
+        long pixels = (long) width * height;
+        if (pixels <= MAX_THUMBNAIL_PIXELS) {
+            return new int[] {width, height};
+        }
+        int div = 1;
+        while ((long) Math.max(1, width / div) * Math.max(1, height / div) > MAX_THUMBNAIL_PIXELS) {
+            div <<= 1;
+        }
+        return new int[] {Math.max(1, width / div), Math.max(1, height / div)};
+    }
+
+    private static NativeImage downscale(NativeImage src, int targetWidth, int targetHeight) {
+        NativeImage out = new NativeImage(targetWidth, targetHeight, true);
+        int srcW = src.getWidth();
+        int srcH = src.getHeight();
+        try {
+            for (int y = 0; y < targetHeight; y++) {
+                int sy = (int) ((long) y * srcH / targetHeight);
+                for (int x = 0; x < targetWidth; x++) {
+                    int sx = (int) ((long) x * srcW / targetWidth);
+                    McBridge.setPixel(out, x, y, McBridge.pixel(src, sx, sy));
+                }
+            }
+            return out;
+        } catch (RuntimeException failure) {
+            out.close();
+            throw failure;
+        }
+    }
+
+    private static void evict(List<Entry> evicted) {
+        if (evicted.isEmpty()) return;
+        invalidateSkinCaches();
+        for (Entry entry : evicted) {
+            releaseEntry(entry);
+        }
+    }
+
+    private static void invalidateSkinCaches() {
         CapeBook.ELYTRA_SKINS.clear();
         CapeBook.CAPE_SKINS.clear();
         CapeBook.clearTextureCaches();
-        com.mojang.blaze3d.systems.RenderSystem.assertOnRenderThread();
-        Image old = IMAGES.remove(key);
-        Identifier[] frames = BOX_FRAMES.remove(key);
+    }
+
+    private static void releaseEntry(Entry entry) {
+        Identifier[] frames = entry.boxFrames();
         if (frames != null) {
             for (Identifier id : frames) release(id);
-        } else if (old != null) release(old.id());
+        } else if (entry.image() != null) {
+            release(entry.image().id());
+        }
     }
 
     private static void release(Identifier id) {
