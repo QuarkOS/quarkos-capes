@@ -34,7 +34,7 @@ public final class LabyWear {
     public static CapeBook.Choice choice() {
         CapeTextures.Image image = CapeTextures.get(KEY);
         if (image == null) {
-            return new CapeBook.Choice(CapeBook.Kind.NONE, null, false, 1, 64, 32, new int[] {100}, false, null);
+            return CapeBook.none();
         }
         return CapeBook.vanillaBox(KEY, image);
     }

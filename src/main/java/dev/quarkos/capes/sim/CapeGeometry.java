@@ -20,6 +20,21 @@ public final class CapeGeometry {
         @Override protected boolean removeEldestEntry(java.util.Map.Entry<MeshKey, List<Quad>> entry) { return size() > 128; }
     };
 
+    public static List<Quad> compileModel(String json, int width, int height) {
+        if (json == null) return List.of();
+        try {
+            return List.copyOf(cubes(CapeModelJson.parse(json, width, height), 0, 1, width, height, false));
+        } catch (RuntimeException invalid) {
+            return List.of();
+        }
+    }
+
+    public static void clearCache() {
+        synchronized (MESHES) {
+            MESHES.clear();
+        }
+    }
+
     public static List<Quad> model(String json, int frame, int count, int width, int height, boolean vertical) {
         synchronized (MESHES) {
             MeshKey key = new MeshKey(json, frame, count, width, height, vertical);
@@ -52,7 +67,7 @@ public final class CapeGeometry {
     }
 
     public static List<Quad> cubes(List<CapeModelJson.Cube> cubes, int frame, int frameCount, int frameWidth, int frameHeight, boolean vertical) {
-        List<Quad> out = new ArrayList<>();
+        List<Quad> out = new ArrayList<>(cubes.size() * 6);
         float frameU = vertical ? 0f : frame / (float) Math.max(1, frameCount);
         float frameV = vertical ? frame / (float) Math.max(1, frameCount) : 0f;
         float scaleU = vertical ? 1f : 1f / Math.max(1, frameCount);

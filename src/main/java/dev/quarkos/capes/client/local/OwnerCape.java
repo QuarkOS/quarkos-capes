@@ -1,5 +1,6 @@
 package dev.quarkos.capes.client.local;
 
+import dev.quarkos.capes.sim.CapeGeometry;
 import dev.quarkos.capes.sim.CapeModelJson;
 import dev.quarkos.capes.sim.JsonValues;
 
@@ -10,6 +11,7 @@ import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 
 /** The cape this client is wearing. Gallery equips copy into this record and do not publish. */
 public final class OwnerCape {
@@ -23,6 +25,37 @@ public final class OwnerCape {
     public int[] frameDelayMs = new int[] {100};
     public String modelJson;
     public byte[] png = new byte[0];
+
+    private String compiledModelJson;
+    private int compiledFrameWidth;
+    private int compiledFrameHeight;
+    private List<CapeGeometry.Quad> compiledQuads;
+
+    public List<CapeGeometry.Quad> modelQuads() {
+        String json = modelJson;
+        int width = frameWidth;
+        int height = frameHeight;
+        if (json == null) {
+            compiledModelJson = null;
+            compiledFrameWidth = width;
+            compiledFrameHeight = height;
+            compiledQuads = List.of();
+            return List.of();
+        }
+        List<CapeGeometry.Quad> cached = compiledQuads;
+        if (cached != null
+                && compiledFrameWidth == width
+                && compiledFrameHeight == height
+                && Objects.equals(compiledModelJson, json)) {
+            return cached;
+        }
+        List<CapeGeometry.Quad> quads = CapeGeometry.compileModel(json, width, height);
+        compiledModelJson = json;
+        compiledFrameWidth = width;
+        compiledFrameHeight = height;
+        compiledQuads = quads;
+        return quads;
+    }
 
     public static OwnerCape get() {
         return current;
@@ -42,6 +75,15 @@ public final class OwnerCape {
         copy.frameDelayMs = frameDelayMs.clone();
         copy.modelJson = modelJson;
         copy.png = png.clone();
+        if (compiledQuads != null
+                && compiledFrameWidth == frameWidth
+                && compiledFrameHeight == frameHeight
+                && Objects.equals(compiledModelJson, modelJson)) {
+            copy.compiledModelJson = compiledModelJson;
+            copy.compiledFrameWidth = compiledFrameWidth;
+            copy.compiledFrameHeight = compiledFrameHeight;
+            copy.compiledQuads = compiledQuads;
+        }
         return copy;
     }
 
@@ -98,7 +140,11 @@ public final class OwnerCape {
                 cape.modelJson = JsonValues.write(root.get("model"));
             }
             if ("model".equals(cape.style) && cape.modelJson != null) {
-                CapeModelJson.parse(cape.modelJson, cape.frameWidth, cape.frameHeight);
+                var cubes = CapeModelJson.parse(cape.modelJson, cape.frameWidth, cape.frameHeight);
+                cape.compiledModelJson = cape.modelJson;
+                cape.compiledFrameWidth = cape.frameWidth;
+                cape.compiledFrameHeight = cape.frameHeight;
+                cape.compiledQuads = List.copyOf(CapeGeometry.cubes(cubes, 0, 1, cape.frameWidth, cape.frameHeight, false));
             }
             return cape;
         } catch (RuntimeException | IOException ignored) {
@@ -129,6 +175,9 @@ public final class OwnerCape {
         cape.animateFrames = animate;
         cape.png = png;
         cape.modelJson = model;
+        if ("model".equals(style) && model != null) {
+            cape.modelQuads();
+        }
         if (png == Samples.slide()) {
             cape.frameCount = 4;
         }

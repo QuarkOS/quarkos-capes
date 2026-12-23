@@ -226,7 +226,7 @@ public final class CapeDraw {
                                                     boolean preview, float partial, int frame) {
         if (choice.kind() == CapeBook.Kind.NONE || choice.texture() == null) return List.of();
         if (choice.kind() == CapeBook.Kind.MODEL) {
-            return CapeGeometry.model(choice.modelJson(), 0, 1, choice.frameWidth(), choice.frameHeight(), false);
+            return choice.modelQuads();
         }
         if (choice.kind() == CapeBook.Kind.CLOTH) {
             WaveCloth.Settings settings = ClientSettings.get().cloth;

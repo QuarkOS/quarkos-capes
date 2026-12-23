@@ -6,6 +6,7 @@ import dev.quarkos.capes.client.local.OwnerCape;
 import dev.quarkos.capes.client.render.CapeBook;
 import dev.quarkos.capes.client.render.CapeTextures;
 import dev.quarkos.capes.client.render.PlayerFacts;
+import dev.quarkos.capes.sim.CapeGeometry;
 import dev.quarkos.capes.sim.JsonValues;
 import net.minecraft.client.Minecraft;
 import okhttp3.MediaType;
@@ -393,15 +394,20 @@ public final class CapeHttp {
             UUID uuid;
             try { uuid = UUID.fromString(id); } catch (IllegalArgumentException invalid) { continue; }
             int count = map.get("frameCount") instanceof Long n ? Math.clamp(n, 1, 256) : 1;
+            String style = map.get("style") instanceof String s ? s : "flat";
+            int frameWidth = map.get("frameWidth") instanceof Long n ? Math.clamp(n, 1, 8192) : 64;
+            int frameHeight = map.get("frameHeight") instanceof Long n ? Math.clamp(n, 1, 8192) : 32;
+            String modelJson = map.get("model") instanceof Map<?, ?> ? JsonValues.write(map.get("model")) : null;
             batch.put(uuid, new CapeBook.Remote(
-                    map.get("style") instanceof String s ? s : "flat",
+                    style,
                     map.get("animateFrames") instanceof Boolean b && b,
                     count,
-                    map.get("frameWidth") instanceof Long n ? Math.clamp(n, 1, 8192) : 64,
-                    map.get("frameHeight") instanceof Long n ? Math.clamp(n, 1, 8192) : 32,
+                    frameWidth,
+                    frameHeight,
                     delays(map.get("frameDelayMs"), count),
-                    map.get("model") instanceof Map<?, ?> ? JsonValues.write(map.get("model")) : null,
-                    status
+                    modelJson,
+                    status,
+                    "model".equals(style) ? CapeGeometry.compileModel(modelJson, frameWidth, frameHeight) : List.of()
             ));
         }
         return batch;

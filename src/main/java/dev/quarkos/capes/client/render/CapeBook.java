@@ -2,6 +2,7 @@ package dev.quarkos.capes.client.render;
 
 import dev.quarkos.capes.client.local.ClientSettings;
 import dev.quarkos.capes.client.local.OwnerCape;
+import dev.quarkos.capes.sim.CapeGeometry;
 import dev.quarkos.capes.sim.CapeModelJson;
 import net.minecraft.resources.Identifier;
 
@@ -25,11 +26,48 @@ public final class CapeBook {
             int frameHeight,
             int[] delays,
             boolean animate,
-            String modelJson
+            String modelJson,
+            List<CapeGeometry.Quad> modelQuads
     ) {
+        public Choice {
+            modelQuads = modelQuads == null ? List.of() : modelQuads;
+        }
+
+        public Choice(
+                Kind kind,
+                Identifier texture,
+                boolean vertical,
+                int frames,
+                int frameWidth,
+                int frameHeight,
+                int[] delays,
+                boolean animate,
+                String modelJson
+        ) {
+            this(kind, texture, vertical, frames, frameWidth, frameHeight, delays, animate, modelJson,
+                    kind == Kind.MODEL ? CapeGeometry.compileModel(modelJson, frameWidth, frameHeight) : List.of());
+        }
     }
 
-    public record Remote(String style, boolean animateFrames, int frameCount, int frameWidth, int frameHeight, int[] delays, String modelJson, String status) {
+    public record Remote(
+            String style,
+            boolean animateFrames,
+            int frameCount,
+            int frameWidth,
+            int frameHeight,
+            int[] delays,
+            String modelJson,
+            String status,
+            List<CapeGeometry.Quad> modelQuads
+    ) {
+        public Remote {
+            modelQuads = modelQuads == null ? List.of() : modelQuads;
+        }
+
+        public Remote(String style, boolean animateFrames, int frameCount, int frameWidth, int frameHeight, int[] delays, String modelJson, String status) {
+            this(style, animateFrames, frameCount, frameWidth, frameHeight, delays, modelJson, status,
+                    "model".equals(style) ? CapeGeometry.compileModel(modelJson, frameWidth, frameHeight) : List.of());
+        }
     }
 
     private static final Map<UUID, String> REMOTE_SOURCES = new ConcurrentHashMap<>();
@@ -41,7 +79,7 @@ public final class CapeBook {
         @Override protected boolean removeEldestEntry(Map.Entry<Identifier, Choice> entry) { return size() > 128; }
     };
     private static final int[] STILL = {100};
-    private static final Choice NONE = new Choice(Kind.NONE, null, false, 1, 64, 32, STILL, false, null);
+    private static final Choice NONE = new Choice(Kind.NONE, null, false, 1, 64, 32, STILL, false, null, List.of());
     private static final Map<UUID, String> TEXTURE_KEYS = new ConcurrentHashMap<>();
     public static final ElytraSkinCache ELYTRA_SKINS = new ElytraSkinCache();
     public static boolean preview;
@@ -158,13 +196,13 @@ public final class CapeBook {
                 int[] delays = new int[frames];
                 java.util.Arrays.fill(delays, 100);
                 int frameHeight = provider.vertical() ? provider.width() / 2 : provider.height();
-                Choice choice = new Choice(Kind.CLOTH, provider.id(), provider.vertical(), frames, provider.width(), frameHeight, delays, provider.vertical(), null);
+                Choice choice = new Choice(Kind.CLOTH, provider.id(), provider.vertical(), frames, provider.width(), frameHeight, delays, provider.vertical(), null, List.of());
                 PROVIDER_CHOICES.put(provider.id(), choice);
                 return choice;
             }
         }
         if (showVanilla && vanillaCape != null) {
-            return new Choice(Kind.QUAD, vanillaCape, false, 1, 64, 32, STILL, false, null);
+            return new Choice(Kind.QUAD, vanillaCape, false, 1, 64, 32, STILL, false, null, List.of());
         }
         return none();
     }
@@ -202,7 +240,7 @@ public final class CapeBook {
         int frame = count > 1 ? (int) Math.floorMod(System.currentTimeMillis() / 100L, count) : 0;
         Identifier texture = CapeTextures.frame(key, frame);
         int frameHeight = image.vertical() ? image.width() / 2 : image.height();
-        return new Choice(Kind.QUAD, texture, false, 1, image.width(), frameHeight, STILL, false, null);
+        return new Choice(Kind.QUAD, texture, false, 1, image.width(), frameHeight, STILL, false, null, List.of());
     }
 
     private static Choice fromOwner(OwnerCape cape, CapeTextures.Image image) {
@@ -211,7 +249,8 @@ public final class CapeBook {
             case "model" -> Kind.MODEL;
             default -> Kind.QUAD;
         };
-        return new Choice(kind, image.id(), false, Math.max(1, cape.frameCount), cape.frameWidth, cape.frameHeight, cape.frameDelayMs, cape.animateFrames, cape.modelJson);
+        List<CapeGeometry.Quad> quads = kind == Kind.MODEL ? cape.modelQuads() : List.of();
+        return new Choice(kind, image.id(), false, Math.max(1, cape.frameCount), cape.frameWidth, cape.frameHeight, cape.frameDelayMs, cape.animateFrames, cape.modelJson, quads);
     }
 
     private static Choice fromRemote(Remote remote, CapeTextures.Image image) {
@@ -220,7 +259,8 @@ public final class CapeBook {
             case "model" -> Kind.MODEL;
             default -> Kind.QUAD;
         };
-        return new Choice(kind, image.id(), image.vertical(), Math.max(1, remote.frameCount), remote.frameWidth, remote.frameHeight, remote.delays, remote.animateFrames, remote.modelJson);
+        List<CapeGeometry.Quad> quads = kind == Kind.MODEL ? remote.modelQuads() : List.of();
+        return new Choice(kind, image.id(), image.vertical(), Math.max(1, remote.frameCount), remote.frameWidth, remote.frameHeight, remote.delays, remote.animateFrames, remote.modelJson, quads);
     }
 
     public static List<CapeModelJson.Cube> cubes(Choice choice) {
