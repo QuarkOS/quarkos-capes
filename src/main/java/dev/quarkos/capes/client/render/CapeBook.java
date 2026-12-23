@@ -7,8 +7,15 @@ import net.minecraft.resources.Identifier;
 
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
+//? if >=1.21.11 {
+import net.minecraft.core.ClientAsset;
+import net.minecraft.world.entity.player.PlayerSkin;
+//?} else if >=1.21 {
+/*import net.minecraft.client.resources.PlayerSkin;
+*///?}
 
 /** Picks what to draw. Our accepted cape wins over a provider image. */
 public final class CapeBook {
@@ -32,18 +39,69 @@ public final class CapeBook {
     public record Remote(String style, boolean animateFrames, int frameCount, int frameWidth, int frameHeight, int[] delays, String modelJson, String status) {
     }
 
+    private record RemoteChoice(Remote remote, CapeTextures.Image image, Choice choice) { }
+
     private static final Map<UUID, String> REMOTE_SOURCES = new ConcurrentHashMap<>();
     public static void remoteSource(UUID id, String source) { REMOTE_SOURCES.put(id, source); }
     private static final Map<UUID, Remote> REMOTE = new ConcurrentHashMap<>();
+    private static final Map<UUID, RemoteChoice> REMOTE_CHOICES = new ConcurrentHashMap<>();
     private static final Map<UUID, String> PROVIDER = new ConcurrentHashMap<>();
     private static final Map<UUID, String> PROVIDER_SOURCES = new ConcurrentHashMap<>();
     private static final Map<Identifier, Choice> PROVIDER_CHOICES = new java.util.LinkedHashMap<>(128, 0.75f, true) {
         @Override protected boolean removeEldestEntry(Map.Entry<Identifier, Choice> entry) { return size() > 128; }
     };
+    private static final Map<Identifier, Choice> VANILLA_CHOICES = new java.util.LinkedHashMap<>(128, 0.75f, true) {
+        @Override protected boolean removeEldestEntry(Map.Entry<Identifier, Choice> entry) { return size() > 128; }
+    };
+    private static final Map<Identifier, Choice> BOX_CHOICES = new java.util.LinkedHashMap<>(256, 0.75f, true) {
+        @Override protected boolean removeEldestEntry(Map.Entry<Identifier, Choice> entry) { return size() > 256; }
+    };
+    private static final Choice[] LOCAL_CHOICES = new Choice[4];
     private static final int[] STILL = {100};
     private static final Choice NONE = new Choice(Kind.NONE, null, false, 1, 64, 32, STILL, false, null);
     private static final Map<UUID, String> TEXTURE_KEYS = new ConcurrentHashMap<>();
     public static final ElytraSkinCache ELYTRA_SKINS = new ElytraSkinCache();
+    public static final ElytraSkinCache CAPE_SKINS = new ElytraSkinCache();
+    //? if >=1.21.11 {
+    private static final Map<Identifier, ClientAsset.ResourceTexture> RESOURCE_TEXTURES = new java.util.LinkedHashMap<>(256, 0.75f, true) {
+        @Override protected boolean removeEldestEntry(Map.Entry<Identifier, ClientAsset.ResourceTexture> entry) { return size() > 256; }
+    };
+
+    public static ClientAsset.ResourceTexture resourceTexture(Identifier id) {
+        if (id == null) return null;
+        synchronized (RESOURCE_TEXTURES) {
+            ClientAsset.ResourceTexture cached = RESOURCE_TEXTURES.get(id);
+            if (cached != null) return cached;
+            ClientAsset.ResourceTexture created = new ClientAsset.ResourceTexture(id, id);
+            RESOURCE_TEXTURES.put(id, created);
+            return created;
+        }
+    }
+
+    public static PlayerSkin capeSkin(UUID player, PlayerSkin base, Identifier cape) {
+        return CAPE_SKINS.get(player, base, cape, CapeBook::withCape);
+    }
+
+    public static PlayerSkin elytraSkin(UUID player, PlayerSkin base, Identifier elytra) {
+        return ELYTRA_SKINS.get(player, base, elytra, CapeBook::withElytra);
+    }
+
+    private static PlayerSkin withCape(PlayerSkin base, Identifier cape) {
+        return new PlayerSkin(base.body(), resourceTexture(cape), base.elytra(), base.model(), base.secure());
+    }
+
+    private static PlayerSkin withElytra(PlayerSkin base, Identifier elytra) {
+        return new PlayerSkin(base.body(), base.cape(), resourceTexture(elytra), base.model(), base.secure());
+    }
+    //?} else if >=1.21 {
+    /*public static PlayerSkin capeSkin(UUID player, PlayerSkin base, Identifier cape) {
+        return CAPE_SKINS.get(player, base, cape, CapeBook::withCape);
+    }
+
+    private static PlayerSkin withCape(PlayerSkin base, Identifier cape) {
+        return new PlayerSkin(base.texture(), base.textureUrl(), cape, base.elytraTexture(), base.model(), base.secure());
+    }
+    *///?}
     public static boolean preview;
     /** Actual GUI render scope; the draft flag also stays set while the world renders. */
     public static boolean renderingPreview;
@@ -85,6 +143,7 @@ public final class CapeBook {
     }
 
     public static void remote(UUID id, Remote meta) {
+        REMOTE_CHOICES.remove(id);
         if (meta == null) {
             String key = TEXTURE_KEYS.remove(id);
             if (key != null) CapeTextures.clear(key);
@@ -143,7 +202,13 @@ public final class CapeBook {
         CapeTextures.Image ours = remoteKey == null ? null : CapeTextures.get(remoteKey);
         if (remote != null && "accepted".equals(remote.status) && ours != null
                 && (!"labymod".equals(REMOTE_SOURCES.get(id)) || settings.enableLabyMod)) {
-            return fromRemote(remote, ours);
+            RemoteChoice cached = REMOTE_CHOICES.get(id);
+            if (cached != null && cached.remote == remote && cached.image == ours) {
+                return cached.choice;
+            }
+            Choice choice = fromRemote(remote, ours);
+            REMOTE_CHOICES.put(id, new RemoteChoice(remote, ours, choice));
+            return choice;
         }
         String providerKey = PROVIDER.get(id);
         CapeTextures.Image provider = providerImage(id);
@@ -164,7 +229,13 @@ public final class CapeBook {
             }
         }
         if (showVanilla && vanillaCape != null) {
-            return new Choice(Kind.QUAD, vanillaCape, false, 1, 64, 32, STILL, false, null);
+            synchronized (VANILLA_CHOICES) {
+                Choice found = VANILLA_CHOICES.get(vanillaCape);
+                if (found != null) return found;
+                Choice choice = new Choice(Kind.QUAD, vanillaCape, false, 1, 64, 32, STILL, false, null);
+                VANILLA_CHOICES.put(vanillaCape, choice);
+                return choice;
+            }
         }
         return none();
     }
@@ -202,7 +273,18 @@ public final class CapeBook {
         int frame = count > 1 ? (int) Math.floorMod(System.currentTimeMillis() / 100L, count) : 0;
         Identifier texture = CapeTextures.frame(key, frame);
         int frameHeight = image.vertical() ? image.width() / 2 : image.height();
-        return new Choice(Kind.QUAD, texture, false, 1, image.width(), frameHeight, STILL, false, null);
+        if (texture == null) {
+            return new Choice(Kind.QUAD, null, false, 1, image.width(), frameHeight, STILL, false, null);
+        }
+        synchronized (BOX_CHOICES) {
+            Choice found = BOX_CHOICES.get(texture);
+            if (found != null && found.frameWidth() == image.width() && found.frameHeight() == frameHeight) {
+                return found;
+            }
+            Choice choice = new Choice(Kind.QUAD, texture, false, 1, image.width(), frameHeight, STILL, false, null);
+            BOX_CHOICES.put(texture, choice);
+            return choice;
+        }
     }
 
     private static Choice fromOwner(OwnerCape cape, CapeTextures.Image image) {
@@ -211,7 +293,32 @@ public final class CapeBook {
             case "model" -> Kind.MODEL;
             default -> Kind.QUAD;
         };
-        return new Choice(kind, image.id(), false, Math.max(1, cape.frameCount), cape.frameWidth, cape.frameHeight, cape.frameDelayMs, cape.animateFrames, cape.modelJson);
+        int frames = Math.max(1, cape.frameCount);
+        Identifier texture = image.id();
+        synchronized (LOCAL_CHOICES) {
+            for (int i = 0; i < LOCAL_CHOICES.length; i++) {
+                Choice c = LOCAL_CHOICES[i];
+                if (c != null
+                        && c.kind() == kind
+                        && Objects.equals(c.texture(), texture)
+                        && c.frames() == frames
+                        && c.frameWidth() == cape.frameWidth
+                        && c.frameHeight() == cape.frameHeight
+                        && c.delays() == cape.frameDelayMs
+                        && c.animate() == cape.animateFrames
+                        && Objects.equals(c.modelJson(), cape.modelJson)) {
+                    if (i > 0) {
+                        System.arraycopy(LOCAL_CHOICES, 0, LOCAL_CHOICES, 1, i);
+                        LOCAL_CHOICES[0] = c;
+                    }
+                    return c;
+                }
+            }
+            Choice created = new Choice(kind, texture, false, frames, cape.frameWidth, cape.frameHeight, cape.frameDelayMs, cape.animateFrames, cape.modelJson);
+            System.arraycopy(LOCAL_CHOICES, 0, LOCAL_CHOICES, 1, LOCAL_CHOICES.length - 1);
+            LOCAL_CHOICES[0] = created;
+            return created;
+        }
     }
 
     private static Choice fromRemote(Remote remote, CapeTextures.Image image) {
@@ -236,8 +343,17 @@ public final class CapeBook {
 
     public static Choice none() { return NONE; }
 
+    static void clearTextureCaches() {
+        synchronized (BOX_CHOICES) { BOX_CHOICES.clear(); }
+        //? if >=1.21.11 {
+        synchronized (RESOURCE_TEXTURES) { RESOURCE_TEXTURES.clear(); }
+        //?}
+    }
+
     public static void forget(UUID id) {
         ELYTRA_SKINS.forget(id);
+        CAPE_SKINS.forget(id);
+        REMOTE_CHOICES.remove(id);
         DRAWN.remove(id);
         PREVIEW_DRAWN.remove(id);
         PREVIEW_FRAME.remove(id);
@@ -254,10 +370,13 @@ public final class CapeBook {
         for (String key : PROVIDER.values()) CapeTextures.clear(key);
         PROVIDER.clear(); PROVIDER_SOURCES.clear();
         synchronized (PROVIDER_CHOICES) { PROVIDER_CHOICES.clear(); }
+        synchronized (BOX_CHOICES) { BOX_CHOICES.clear(); }
     }
 
     public static void clearPlayers() {
         ELYTRA_SKINS.clear();
+        CAPE_SKINS.clear();
+        REMOTE_CHOICES.clear();
         for (UUID id : TEXTURE_KEYS.keySet()) forget(id);
         for (UUID id : PROVIDER.keySet()) forget(id);
         REMOTE.clear();
@@ -265,5 +384,9 @@ public final class CapeBook {
         PROVIDER_SOURCES.clear();
         PREVIEW_FRAME.clear();
         synchronized (PROVIDER_CHOICES) { PROVIDER_CHOICES.clear(); }
+        synchronized (VANILLA_CHOICES) { VANILLA_CHOICES.clear(); }
+        synchronized (LOCAL_CHOICES) { java.util.Arrays.fill(LOCAL_CHOICES, null); }
+        clearTextureCaches();
+        CapeDraw.clearPools();
     }
 }

@@ -17,4 +17,16 @@ public final class PreviewCloth {
     public static void pose(WaveCloth.State state, WaveCloth.Settings settings, WaveCloth.Motion motion) {
         WaveCloth.settle(state, settings, motion);
     }
+
+    /** Settles the preview pose at most once per 50 ms tick or when settings change, without allocating Motion. */
+    public static boolean pose(WaveCloth.State state, WaveCloth.Settings settings, long timeMs) {
+        long tick = Math.floorDiv(timeMs, 50L);
+        if (state.previewTick == tick && settings.equals(state.previewSettings)) {
+            return false;
+        }
+        WaveCloth.settleIdle(state, settings, tick * 50L);
+        state.previewTick = tick;
+        state.previewSettings = settings;
+        return true;
+    }
 }

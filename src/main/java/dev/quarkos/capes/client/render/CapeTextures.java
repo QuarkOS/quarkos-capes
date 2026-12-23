@@ -77,7 +77,7 @@ public final class CapeTextures {
                 Image stored = new Image(parts[0], width, height / frames, true, frames, false, true);
                 Entry replaced = CACHE.put(key, new Entry(stored, parts), pixels);
                 if (replaced != null) {
-                    CapeBook.ELYTRA_SKINS.clear();
+                    invalidateSkinCaches();
                     releaseEntry(replaced);
                 }
                 return stored;
@@ -111,7 +111,7 @@ public final class CapeTextures {
             Image stored = new Image(id, width, height, vertical, frames, elytra, capeBox);
             Entry replaced = CACHE.put(key, new Entry(stored, null), pixels);
             if (replaced != null) {
-                CapeBook.ELYTRA_SKINS.clear();
+                invalidateSkinCaches();
                 releaseEntry(replaced);
             }
             return stored;
@@ -149,7 +149,7 @@ public final class CapeTextures {
         com.mojang.blaze3d.systems.RenderSystem.assertOnRenderThread();
         Entry old = CACHE.remove(key);
         if (old != null) {
-            CapeBook.ELYTRA_SKINS.clear();
+            invalidateSkinCaches();
             releaseEntry(old);
         }
     }
@@ -187,10 +187,16 @@ public final class CapeTextures {
 
     private static void evict(List<Entry> evicted) {
         if (evicted.isEmpty()) return;
-        CapeBook.ELYTRA_SKINS.clear();
+        invalidateSkinCaches();
         for (Entry entry : evicted) {
             releaseEntry(entry);
         }
+    }
+
+    private static void invalidateSkinCaches() {
+        CapeBook.ELYTRA_SKINS.clear();
+        CapeBook.CAPE_SKINS.clear();
+        CapeBook.clearTextureCaches();
     }
 
     private static void releaseEntry(Entry entry) {
