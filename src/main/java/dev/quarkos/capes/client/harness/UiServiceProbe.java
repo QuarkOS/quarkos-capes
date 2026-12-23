@@ -85,6 +85,7 @@ final class UiServiceProbe implements AutoCloseable {
                 .filter(entry -> CapeTheme.text("field.base_url").equals(entry.getFieldName()))
                 .findFirst().orElseThrow(() -> new AssertionError("Missing Advanced service URL field"));
         urlField.setValue(url);
+        cloth.saveAll(false);
         //?} else {
         /*CapeBoard.baseUrl(url);
         *///?}

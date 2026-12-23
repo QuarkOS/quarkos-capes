@@ -42,9 +42,9 @@ public final class LocalFiles {
     }
 
     public static void load() {
-        last = null;
         ClientSettings.load(config());
         OwnerCape.set(OwnerCape.load(folder().resolve("local.png"), folder().resolve("local.json")));
+        last = snapshot();
     }
 
     private static LocalSnapshot snapshot() {

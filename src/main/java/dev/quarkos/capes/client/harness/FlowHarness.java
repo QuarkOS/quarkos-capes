@@ -190,13 +190,14 @@ public final class FlowHarness {
                 scene(null,()->{
                     mc.setScreen(null);CapeBoard.localOnly(true);for(String provider:CapeCalls.PROVIDERS)CapeBoard.provider(provider,false);requests=CapeHttp.sent;open(3);
                 },()->require(CapeHttp.sent==requests,"Offline mode sent requests"));
-                scene("main",()->{for(String provider:CapeCalls.PROVIDERS)setToggle("text.quarkos_capes.toggle."+provider,true);},()->{
-                    require(CapeHttp.sent==requests,"Offline provider toggle sent requests");
+                scene("main",()->{for(String provider:CapeCalls.PROVIDERS)setToggle("text.quarkos_capes.toggle."+provider,true);},()->require(CapeHttp.sent==requests,"Offline provider toggle sent requests"));
+                scene(null,FlowHarness::saveSettings,()->{
+                    require(CapeHttp.sent==requests,"Saving offline provider toggles sent requests");
                     for(String provider:CapeCalls.PROVIDERS)require(ClientSettings.get().providerEnabled(provider),"Provider toggle did not apply: "+provider);
                 });
-                scene(null,()->{for(String provider:CapeCalls.PROVIDERS)setToggle("text.quarkos_capes.toggle."+provider,false);},()->{});
+                scene(null,()->{open(3);for(String provider:CapeCalls.PROVIDERS)setToggle("text.quarkos_capes.toggle."+provider,false);saveSettings();},()->{});
                 scene(null,()->open(5),()->{});
-                scene(null,()->setToggle("text.quarkos_capes.toggle.local_only",false),()->require(!ClientSettings.get().localOnly,"Advanced Offline toggle did not turn off"));
+                scene(null,()->{setToggle("text.quarkos_capes.toggle.local_only",false);saveSettings();},()->require(!ClientSettings.get().localOnly,"Advanced Offline toggle did not turn off"));
                 async(null,done->CapeBoard.save(done::accept),value->require(value.equals(status("saved")),String.valueOf(value)));
             }
             case 13 -> {
@@ -391,6 +392,16 @@ public final class FlowHarness {
                 }
             } catch(ReflectiveOperationException e) { throw new IllegalStateException(e); }
         } else click(key);
+    }
+    private static void saveSettings() {
+        try {
+            mc.screen.getClass().getMethod("saveAll", boolean.class).invoke(mc.screen, false);
+            return;
+        } catch (NoSuchMethodException nativeScreen) {
+        } catch (ReflectiveOperationException e) {
+            throw new IllegalStateException(e);
+        }
+        click("text.quarkos_capes.button.save_quit");
     }
     private static String diagnostics() {
         String note = mc.screen instanceof BrowseScreen screen ? screen.status() : asyncError;

@@ -55,6 +55,7 @@ final class ClothCapeScreen {
     static Screen create(Screen parent, CapeScreens.SettingsTab tab) {
         ClientSettings settings = ClientSettings.get();
         SettingsEdits edits = new SettingsEdits();
+        SettingsEdits deferred = new SettingsEdits();
         ConfigBuilder builder = ConfigBuilder.create()
                 .setParentScreen(parent)
                 .setTitle(text("ui.settings_title"))
@@ -63,6 +64,7 @@ final class ClothCapeScreen {
                 .setDefaultBackgroundTexture(McBridge.id("textures/gui/settings_background.png"))
                 .setSavingRunnable(() -> {
                     edits.apply();
+                    deferred.apply();
                     CapeBoard.save(ignored -> { });
                 });
         ConfigEntryBuilder fields = builder.entryBuilder();
@@ -84,7 +86,7 @@ final class ClothCapeScreen {
         ConfigCategory sources = builder.getOrCreateCategory(text("tab.sources"));
         sources.addEntry(fields.startTextDescription(text("sources.help")).build());
         for (String provider : CapeCalls.PROVIDERS) {
-            toggle(fields, sources, edits, provider, settings.providerEnabled(provider), false, value -> CapeBoard.provider(provider, value));
+            toggle(fields, sources, deferred, provider, settings.providerEnabled(provider), false, value -> CapeBoard.provider(provider, value));
         }
         //? if dev_catalog {
         /*if (LabyCatalog.enabled()) {
@@ -95,9 +97,9 @@ final class ClothCapeScreen {
         *///?}
 
         ConfigCategory advanced = builder.getOrCreateCategory(text("tab.advanced"));
-        toggle(fields, advanced, edits, "local_only", settings.localOnly, true, CapeBoard::localOnly);
-        toggle(fields, advanced, edits, "show_others", settings.showOthers, true, CapeBoard::showOthers);
-        toggle(fields, advanced, edits, "elytra", settings.enableElytraTexture, true, CapeBoard::elytra);
+        toggle(fields, advanced, deferred, "local_only", settings.localOnly, true, CapeBoard::localOnly);
+        toggle(fields, advanced, deferred, "show_others", settings.showOthers, true, CapeBoard::showOthers);
+        toggle(fields, advanced, deferred, "elytra", settings.enableElytraTexture, true, CapeBoard::elytra);
         var back = fields.startBooleanToggle(text("preview.back"), CapeBook.previewBack).setDefaultValue(true).build();
         advanced.addEntry(back);
         edits.track(back::getValue, value -> CapeBook.previewBack = value);
@@ -106,7 +108,7 @@ final class ClothCapeScreen {
                 .setErrorSupplier(value -> ServiceUrl.valid(value) ? Optional.empty() : Optional.of(text("ui.invalid_url")))
                 .build();
         advanced.addEntry(url);
-        edits.track(url::getValue, CapeBoard::baseUrl);
+        deferred.track(url::getValue, CapeBoard::baseUrl);
 
         Component selected = text(tab.key);
         builder.setFallbackCategory(builder.getOrCreateCategory(selected));
