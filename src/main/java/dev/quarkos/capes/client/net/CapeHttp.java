@@ -542,11 +542,13 @@ public final class CapeHttp {
             authNote = message("publish_offline");
             return false;
         }
-        if (Boolean.getBoolean("quarkos_capes.harness") && dev.quarkos.capes.client.harness.HarnessAuth.active()) {
-            var session = dev.quarkos.capes.client.harness.HarnessAuth.complete(base, name);
-            bearer = session.token();
-            rememberBearer(uuid, base);
-            return true;
+        if (dev.quarkos.capes.DevFlags.HARNESS) {
+            if (Boolean.getBoolean("quarkos_capes.harness") && dev.quarkos.capes.client.harness.HarnessAuth.active()) {
+                var session = dev.quarkos.capes.client.harness.HarnessAuth.complete(base, name);
+                bearer = session.token();
+                rememberBearer(uuid, base);
+                return true;
+            }
         }
         if (!mojangSession(token)) {
             authNote = message("no_token");

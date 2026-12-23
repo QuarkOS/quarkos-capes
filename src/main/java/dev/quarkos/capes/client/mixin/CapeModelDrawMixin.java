@@ -59,8 +59,10 @@ public class CapeModelDrawMixin {
         if (id == null || state.skin == null || state.skin.cape() == null) return;
         boolean preview = CapeRenderPass.guiDepth > 0 || state == CapeBook.previewState;
         CapeBook.drawn(id, state.skin.cape().texturePath(), preview);
-        if (dev.quarkos.capes.DevFlags.HARNESS && !preview && !CapeRenderPass.shadow()) {
-            dev.quarkos.capes.client.harness.CapeMotionCapture.rigidModel(id, model.body);
+        if (dev.quarkos.capes.DevFlags.HARNESS) {
+            if (!preview && !CapeRenderPass.shadow()) {
+                dev.quarkos.capes.client.harness.CapeMotionCapture.rigidModel(id, model.body);
+            }
         }
     }
     //?}

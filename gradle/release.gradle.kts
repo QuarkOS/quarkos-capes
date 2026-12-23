@@ -1,76 +1,91 @@
-import java.util.zip.ZipFile
 import java.util.Properties
 
-// The rules live in src/test/.../ReleaseServicePolicy.java so the unit test and this check cannot drift.
-fun validateReleaseService(value: String, allowLocal: Boolean) {
-            val source = rootProject.file("src/test/java/dev/quarkos/capes/release/ReleaseServicePolicy.java")
-            val dir = rootProject.layout.buildDirectory.dir("policy-classes").get().asFile
-            val classFile = dir.resolve("dev/quarkos/capes/release/ReleaseServicePolicy.class")
-            val lockFile = dir.resolve(".compile.lock")
-            dir.mkdirs()
-            // Parallel nodes share one Gradle JVM: a FileChannel lock alone throws OverlappingFileLockException.
-            synchronized("quarkos-capes-policy-compile".intern()) { java.nio.channels.FileChannel.open(
-                lockFile.toPath(),
-                java.nio.file.StandardOpenOption.CREATE,
-                java.nio.file.StandardOpenOption.WRITE
-            ).use { channel ->
-                channel.lock().use {
-                    if (!classFile.isFile || classFile.lastModified() < source.lastModified()) {
-                        // Any JDK 21+ javac works (--release 21); Linux CI path first, then configured installs.
-                        val homes = mutableListOf("/usr/lib/jvm/java-21-openjdk-amd64")
-                        (providers.gradleProperty("org.gradle.java.installations.paths").orNull ?: "")
-                            .split(',').map { it.trim() }.filter { it.isNotEmpty() }.forEach { homes.add(it) }
-                        System.getenv("JAVA_HOME")?.let { homes.add(it) }
-                        homes.add(System.getProperty("java.home"))
-                        val javac = homes.flatMap { listOf(java.io.File(it, "bin/javac"), java.io.File(it, "bin/javac.exe")) }
-                            .firstOrNull { it.isFile && it.canExecute() }
-                        check(javac != null) { "Java 21 javac is required to check the service URL" }
-                        val process = ProcessBuilder(
-                            javac.absolutePath, "--release", "21", "-encoding", "UTF-8", "-d", dir.absolutePath, source.absolutePath
-                        ).redirectErrorStream(true).start()
-                        val log = process.inputStream.bufferedReader().readText()
-                        check(process.waitFor() == 0) { "ReleaseServicePolicy did not compile:\n$log" }
-                    }
-                }
-            } }
-            val loader = java.net.URLClassLoader(arrayOf(dir.toURI().toURL()), null as ClassLoader?)
-            try {
-                val method = loader.loadClass("dev.quarkos.capes.release.ReleaseServicePolicy")
-                    .getMethod("validate", String::class.java, java.lang.Boolean.TYPE)
-                method.invoke(null, value, allowLocal)
-            } catch (failure: java.lang.reflect.InvocationTargetException) {
-                val cause = failure.targetException
-                throw IllegalStateException(cause.message ?: "service URL rejected", cause)
-            } finally {
-                loader.close()
+// The rules live in src/test/.../ReleaseServicePolicy.java and ReleaseArchivePolicy.java
+// so the unit tests and this check cannot drift.
+fun compileReleasePolicies(): java.io.File {
+    val sources = listOf(
+        rootProject.file("src/test/java/dev/quarkos/capes/release/ReleaseServicePolicy.java"),
+        rootProject.file("src/test/java/dev/quarkos/capes/release/ReleaseArchivePolicy.java")
+    )
+    val dir = rootProject.layout.buildDirectory.dir("policy-classes").get().asFile
+    val classFiles = listOf(
+        dir.resolve("dev/quarkos/capes/release/ReleaseServicePolicy.class"),
+        dir.resolve("dev/quarkos/capes/release/ReleaseArchivePolicy.class")
+    )
+    val lockFile = dir.resolve(".compile.lock")
+    dir.mkdirs()
+    // Parallel nodes share one Gradle JVM: a FileChannel lock alone throws OverlappingFileLockException.
+    synchronized("quarkos-capes-policy-compile".intern()) { java.nio.channels.FileChannel.open(
+        lockFile.toPath(),
+        java.nio.file.StandardOpenOption.CREATE,
+        java.nio.file.StandardOpenOption.WRITE
+    ).use { channel ->
+        channel.lock().use {
+            val newestSource = sources.maxOf { it.lastModified() }
+            if (classFiles.any { !it.isFile || it.lastModified() < newestSource }) {
+                // Any JDK 21+ javac works (--release 21); Linux CI path first, then configured installs.
+                val homes = mutableListOf("/usr/lib/jvm/java-21-openjdk-amd64")
+                (providers.gradleProperty("org.gradle.java.installations.paths").orNull ?: "")
+                    .split(',').map { it.trim() }.filter { it.isNotEmpty() }.forEach { homes.add(it) }
+                System.getenv("JAVA_HOME")?.let { homes.add(it) }
+                homes.add(System.getProperty("java.home"))
+                val javac = homes.flatMap { listOf(java.io.File(it, "bin/javac"), java.io.File(it, "bin/javac.exe")) }
+                    .firstOrNull { it.isFile && it.canExecute() }
+                check(javac != null) { "Java 21 javac is required to check the release policy" }
+                val command = mutableListOf(
+                    javac.absolutePath, "--release", "21", "-encoding", "UTF-8", "-d", dir.absolutePath
+                )
+                sources.forEach { command.add(it.absolutePath) }
+                val process = ProcessBuilder(command).redirectErrorStream(true).start()
+                val log = process.inputStream.bufferedReader().readText()
+                check(process.waitFor() == 0) { "Release policies did not compile:\n$log" }
             }
+        }
+    } }
+    return dir
+}
+
+fun validateReleaseService(value: String, allowLocal: Boolean) {
+    val dir = compileReleasePolicies()
+    val loader = java.net.URLClassLoader(arrayOf(dir.toURI().toURL()), null as ClassLoader?)
+    try {
+        val method = loader.loadClass("dev.quarkos.capes.release.ReleaseServicePolicy")
+            .getMethod("validate", String::class.java, java.lang.Boolean.TYPE)
+        method.invoke(null, value, allowLocal)
+    } catch (failure: java.lang.reflect.InvocationTargetException) {
+        val cause = failure.targetException
+        throw IllegalStateException(cause.message ?: "service URL rejected", cause)
+    } finally {
+        loader.close()
+    }
 }
 
 fun verifyReleaseArchive(archive: java.io.File, expectedService: String, localAllowed: Boolean,
-                          dev: Boolean, banned: List<String>) {
-            ZipFile(archive).use { zip ->
-                val serviceEntry = zip.getEntry("quarkos_capes-service.properties")
-                check(serviceEntry != null) { "Missing service default in ${archive.name}" }
-                val properties = Properties()
-                zip.getInputStream(serviceEntry).reader(Charsets.UTF_8).use { properties.load(it) }
-                val actualService = properties.getProperty("serviceUrl", "")
-                check(actualService == expectedService) { "Stale service default in ${archive.name}: $actualService" }
-                validateReleaseService(actualService, localAllowed)
-                for (notice in listOf("NOTICE", "Apache-2.0.txt", "Cloth-Config-LGPL-3.0.md", "GPL-3.0.txt", "OkHttp-PublicSuffix-NOTICE.txt", "MPL-2.0.txt")) {
-                    check(zip.getEntry("META-INF/licenses/$notice") != null) { "Missing $notice in ${archive.name}" }
-                }
-                val entries = zip.entries()
-                while (entries.hasMoreElements()) {
-                    val entry = entries.nextElement()
-                    if (entry.isDirectory) continue
-                    val data = zip.getInputStream(entry).use { it.readBytes().toString(Charsets.ISO_8859_1) }
-                    check(dev || (banned.none { entry.name.contains(it) || data.contains(it) }
-                            && !data.contains("text.quarkos_capes.laby."))) {
-                        "Developer catalog found in ${archive.name}: ${entry.name}"
-                    }
-                }
-            }
+                          releaseBuild: Boolean, dev: Boolean, banned: List<String>) {
+    val dir = compileReleasePolicies()
+    val loader = java.net.URLClassLoader(arrayOf(dir.toURI().toURL()), null as ClassLoader?)
+    try {
+        val method = loader.loadClass("dev.quarkos.capes.release.ReleaseArchivePolicy")
+            .getMethod(
+                "verify",
+                java.io.File::class.java,
+                String::class.java,
+                java.lang.Boolean.TYPE,
+                java.lang.Boolean.TYPE,
+                java.lang.Boolean.TYPE,
+                java.util.List::class.java
+            )
+        method.invoke(null, archive, expectedService, localAllowed, releaseBuild, dev, banned)
+    } catch (failure: java.lang.reflect.InvocationTargetException) {
+        val cause = failure.targetException
+        throw IllegalStateException(cause.message ?: "release archive rejected", cause)
+    } finally {
+        loader.close()
+    }
 }
+
+val releaseMode = providers.gradleProperty("release").orNull == "true" ||
+    gradle.startParameter.taskNames.any { it.substringAfterLast(':') == "releaseAll" }
 
 // -PserviceUrl overrides the gradle.properties block. The block is the value Emilio replaces.
 val releaseServiceUrl = providers.gradleProperty("serviceUrl")
@@ -109,21 +124,26 @@ tasks.withType<ProcessResources>().configureEach {
 val releaseArchives = tasks.withType<org.gradle.api.tasks.bundling.AbstractArchiveTask>().matching { it.name == "jar" || it.name == "remapJar" }
 val verifyReleaseJar = tasks.register("verifyReleaseJar") {
     group = "verification"
-    description = "Verify release service default, bundled notices and absence of developer catalog code."
+    description = "Verify release mode, service default, bundled notices, and absence of harness/automation/developer catalog code."
     dependsOn(releaseArchives)
     val archives = releaseArchives.map { it.archiveFile }
     inputs.files(archives)
+    inputs.property("releaseBuild", releaseMode)
     inputs.property("devCatalog", developmentCatalog)
     inputs.property("allowLocalService", allowLocalService)
     inputs.property("serviceUrl", releaseServiceUrl)
+    val isRelease = releaseMode
     val dev = developmentCatalog
     val localAllowed = allowLocalService
     val expectedService = releaseServiceUrl.get()
     val banned = catalogClasses.toList()
     doLast {
+        check(isRelease) { "verifyReleaseJar requires a release build (-Prelease=true or releaseAll)" }
         for (archive in inputs.files.files) {
-            verifyReleaseArchive(archive, expectedService, localAllowed, dev, banned)
+            verifyReleaseArchive(archive, expectedService, localAllowed, isRelease, dev, banned)
         }
     }
 }
-tasks.named("build") { dependsOn(verifyReleaseJar) }
+if (releaseMode) {
+    tasks.named("build") { dependsOn(verifyReleaseJar) }
+}

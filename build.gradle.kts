@@ -91,7 +91,7 @@ dependencies {
 tasks.register<ClientProductionRunTask>("prodClient") {
     group = "verification"
     description = "Boot the installable jar with Fabric API and no Mod Menu."
-    dependsOn("verifyReleaseJar")
+    if (releaseBuild) dependsOn("verifyReleaseJar")
     mods.setFrom(loomx.modJar.flatMap { it.archiveFile }, productionFabricApi)
     runDir.set(layout.buildDirectory.dir("prod-run"))
     useXVFB.set(providers.gradleProperty("xvfb").map { it.toBoolean() }.orElse(false))

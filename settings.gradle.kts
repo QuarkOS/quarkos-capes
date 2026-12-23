@@ -51,8 +51,13 @@ gradle.projectsEvaluated {
         val prop = task.property("archiveVersion") as org.gradle.api.provider.Property<String>
         return prop.get()
     }
+    val verifyTasks = rootProject.subprojects.mapNotNull { project ->
+        if (!project.path.matches(Regex(":(?:forge:|neoforge:)?\\d+\\.\\d+(?:\\.\\d+)?"))) return@mapNotNull null
+        project.tasks.findByName("verifyReleaseJar")
+    }.distinctBy { it.project.path }.toList()
     releaseAll.configure {
         dependsOn(jars)
+        dependsOn(verifyTasks)
         doLast {
             val dist = rootProject.layout.projectDirectory.dir("dist").asFile
             dist.mkdirs()
