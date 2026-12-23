@@ -266,4 +266,18 @@ public final class CapeBook {
         PREVIEW_FRAME.clear();
         synchronized (PROVIDER_CHOICES) { PROVIDER_CHOICES.clear(); }
     }
+
+    /** Clears in-memory player cape state without touching OpenGL textures (for headless tests/bootstrap). */
+    public static void clearPlayersHeadless() {
+        ELYTRA_SKINS.clear();
+        DRAWN.clear();
+        PREVIEW_DRAWN.clear();
+        PREVIEW_FRAME.clear();
+        REMOTE.clear();
+        REMOTE_SOURCES.clear();
+        PROVIDER.clear();
+        PROVIDER_SOURCES.clear();
+        TEXTURE_KEYS.clear();
+        synchronized (PROVIDER_CHOICES) { PROVIDER_CHOICES.clear(); }
+    }
 }

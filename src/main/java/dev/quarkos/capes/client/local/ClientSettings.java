@@ -61,7 +61,11 @@ public final class ClientSettings {
                 settings = new ClientSettings();
             }
         }
+        boolean wasLocalOnly = current.localOnly;
         current = settings;
+        if (!wasLocalOnly && settings.localOnly) {
+            dev.quarkos.capes.client.net.CapeHttp.goOffline();
+        }
     }
 
     public void save(Path file) throws IOException {

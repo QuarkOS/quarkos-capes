@@ -35,7 +35,7 @@ public final class CapeHttp {
     private static final Map<UUID, Long> PROVIDER_ATTEMPTS = new java.util.concurrent.ConcurrentHashMap<>();
     private static final java.util.Set<UUID> ASSETS_PENDING = java.util.concurrent.ConcurrentHashMap.newKeySet();
     private static final java.util.Set<UUID> PROVIDERS_PENDING = java.util.concurrent.ConcurrentHashMap.newKeySet();
-    private static String sourceConfig = "";
+    private static volatile String sourceConfig = "";
     private static final java.util.concurrent.ThreadPoolExecutor EXEC = new java.util.concurrent.ThreadPoolExecutor(
             1, 1, 0L, TimeUnit.MILLISECONDS, new java.util.concurrent.ArrayBlockingQueue<>(64), task -> {
         Thread thread = new Thread(task, "quarkos-capes");
@@ -62,6 +62,7 @@ public final class CapeHttp {
     private static final java.util.Set<String> WARNED = java.util.concurrent.ConcurrentHashMap.newKeySet();
     private static int tick;
     /** Session token for our service only. Never logged and never sent to Mojang. */
+    private static final Object BEARER_LOCK = new Object();
     private static String bearer;
     private static String bearerBase;
     private static UUID bearerPlayer;
@@ -94,13 +95,39 @@ public final class CapeHttp {
 
     /** Called on the bounded service pool, never on the render thread. */
     public static String siteBearer() throws Exception {
+        if (ClientSettings.get().localOnly) throw new CatalogClient.Failure(0, "offline");
         Minecraft client = Minecraft.getInstance();
         if (client.player == null) throw new CatalogClient.Failure(401, "signin");
-        if (bearer != null && ClientSettings.get().baseUrl.equals(bearerBase)
-                && client.player.getUUID().equals(bearerPlayer) && System.currentTimeMillis() < bearerUntil) return bearer;
-        if (!login(client.getUser().getName(), client.player.getUUID(), client.getUser().getAccessToken()))
+        UUID playerId = client.player.getUUID();
+        String currentBase = ClientSettings.get().baseUrl;
+        synchronized (BEARER_LOCK) {
+            if (bearer != null && currentBase.equals(bearerBase)
+                    && playerId.equals(bearerPlayer) && System.currentTimeMillis() < bearerUntil) return bearer;
+        }
+        if (!login(client.getUser().getName(), playerId, client.getUser().getAccessToken()))
             throw new CatalogClient.Failure(401, "signin");
-        return bearer;
+        synchronized (BEARER_LOCK) {
+            if (ClientSettings.get().localOnly) throw new CatalogClient.Failure(0, "offline");
+            if (bearer == null) throw new CatalogClient.Failure(401, "signin");
+            return bearer;
+        }
+    }
+
+    /** Immediately cancels in-flight HTTP calls, wipes cached session credentials, and resets remote caches. */
+    public static void goOffline() {
+        HTTP.dispatcher().cancelAll();
+        PRIVATE_HTTP.dispatcher().cancelAll();
+        synchronized (BEARER_LOCK) {
+            clearBearerLocked();
+        }
+        ASSET_ATTEMPTS.clear();
+        PROVIDER_ATTEMPTS.clear();
+        ASSETS_PENDING.clear();
+        PROVIDERS_PENDING.clear();
+        PROBES_PENDING.clear();
+        sourceConfig = "";
+        verifiedBase = null;
+        SiteApi.goOffline();
     }
 
     private static final ServiceBackoff HEALTH = new ServiceBackoff();
@@ -138,10 +165,17 @@ public final class CapeHttp {
     private static String serviceBase(String url) { return url.strip().replaceAll("/+$", ""); }
 
     public static CatalogClient.Reply siteExchange(String method, String url, String token, String etag, byte[] body) throws Exception {
+        if (ClientSettings.get().localOnly) throw new CatalogClient.Failure(0, "offline");
         String base = serviceBase(ClientSettings.get().baseUrl);
         if (!url.startsWith(base + "/v1/")) throw new CatalogClient.Failure(0, "offline");
-        if (token != null && (!ClientSettings.get().baseUrl.equals(bearerBase) || !ServiceUrl.sameOrigin(url, bearerBase) || ServiceUrl.insecure(url)))
-            throw new CatalogClient.Failure(401, "signin");
+        if (token != null) {
+            String expectedBase;
+            synchronized (BEARER_LOCK) {
+                expectedBase = bearerBase;
+            }
+            if (!ClientSettings.get().baseUrl.equals(expectedBase) || !ServiceUrl.sameOrigin(url, expectedBase) || ServiceUrl.insecure(url))
+                throw new CatalogClient.Failure(401, "signin");
+        }
         Request.Builder request = new Request.Builder().url(url).header("User-Agent", CapeCalls.USER_AGENT)
                 .header("Accept", "application/json");
         if (token != null) request.header("Authorization", "Bearer " + token);
@@ -149,7 +183,12 @@ public final class CapeHttp {
         request.method(method, method.equals("GET") || method.equals("DELETE") ? null
                 : RequestBody.create(JSON, body == null ? new byte[0] : body));
         Reply reply = serviceExchange(base, request.build(), token != null || !method.equals("GET"), false);
-        if (reply.status == 401 && token != null && token.equals(bearer)) bearer = null;
+        if (ClientSettings.get().localOnly) throw new CatalogClient.Failure(0, "offline");
+        if (reply.status == 401 && token != null) {
+            synchronized (BEARER_LOCK) {
+                if (token.equals(bearer)) clearBearerLocked();
+            }
+        }
         return new CatalogClient.Reply(reply.status, reply.bytes, reply.etag, reply.retryAfter);
     }
 
@@ -160,6 +199,10 @@ public final class CapeHttp {
             return;
         }
         if (settings.localOnly || !settings.showOthers) {
+            if (settings.localOnly) {
+                ASSET_ATTEMPTS.clear();
+                PROVIDER_ATTEMPTS.clear();
+            }
             return;
         }
         tick++;
@@ -544,9 +587,20 @@ public final class CapeHttp {
         }
         if (Boolean.getBoolean("quarkos_capes.harness") && dev.quarkos.capes.client.harness.HarnessAuth.active()) {
             var session = dev.quarkos.capes.client.harness.HarnessAuth.complete(base, name);
-            bearer = session.token();
-            rememberBearer(uuid, base);
-            return true;
+            synchronized (BEARER_LOCK) {
+                ClientSettings latest = ClientSettings.get();
+                if (latest.localOnly || !base.equals(latest.baseUrl)) {
+                    authNote = message(latest.localOnly ? "publish_offline" : "session_failed");
+                    return false;
+                }
+                bearer = session.token();
+                if (bearer == null) {
+                    authNote = message("no_session");
+                    return false;
+                }
+                rememberBearerLocked(uuid, base);
+                return true;
+            }
         }
         if (!mojangSession(token)) {
             authNote = message("no_token");
@@ -576,18 +630,34 @@ public final class CapeHttp {
             return false;
         }
         Map<String, Object> session = JsonValues.object(JsonValues.parse(done.text()));
-        bearer = session.get("token") instanceof String value ? value : null;
-        if (bearer == null) {
+        String nextBearer = session.get("token") instanceof String value ? value : null;
+        if (nextBearer == null) {
             authNote = message("no_session");
+            return false;
         }
-        if (bearer != null) rememberBearer(uuid, base);
-        return bearer != null;
+        synchronized (BEARER_LOCK) {
+            ClientSettings latest = ClientSettings.get();
+            if (latest.localOnly || !base.equals(latest.baseUrl)) {
+                authNote = message(latest.localOnly ? "publish_offline" : "session_failed");
+                return false;
+            }
+            bearer = nextBearer;
+            rememberBearerLocked(uuid, base);
+            return true;
+        }
     }
 
-    private static void rememberBearer(UUID uuid, String base) {
+    private static void rememberBearerLocked(UUID uuid, String base) {
         bearerBase = base;
         bearerPlayer = uuid;
         bearerUntil = System.currentTimeMillis() + 11 * 60 * 60 * 1000L;
+    }
+
+    private static void clearBearerLocked() {
+        bearer = null;
+        bearerBase = null;
+        bearerPlayer = null;
+        bearerUntil = 0L;
     }
 
     private static void logout() {
@@ -596,7 +666,9 @@ public final class CapeHttp {
         } catch (Exception ignored) {
             // The session expires on its own.
         }
-        bearer = null;
+        synchronized (BEARER_LOCK) {
+            clearBearerLocked();
+        }
     }
 
     private static Reply send(CapeCalls.Kind kind, String galleryId, String query, String style, int limit, String cursor, byte[] body) throws Exception {
@@ -690,15 +762,23 @@ public final class CapeHttp {
 
     private static Reply raw(String method, URI uri, byte[] body, boolean auth, String base, boolean image) throws Exception {
         if (ClientSettings.get().localOnly) {
-            return null;
+            throw new CatalogClient.Failure(0, "offline");
         }
         Request.Builder builder = new Request.Builder()
                 .url(uri.toString())
                 .header("User-Agent", CapeCalls.USER_AGENT)
                 .header("Accept", "application/json, image/png");
-        String header = CapeCalls.sessionHeader(auth ? bearer : null);
+        String token = null;
+        String expectedBase = null;
+        if (auth) {
+            synchronized (BEARER_LOCK) {
+                token = bearer;
+                expectedBase = bearerBase;
+            }
+        }
+        String header = CapeCalls.sessionHeader(token);
         if (header != null) {
-            if (!ClientSettings.get().baseUrl.equals(bearerBase) || !ServiceUrl.sameOrigin(uri.toString(), bearerBase) || ServiceUrl.insecure(uri.toString()))
+            if (!ClientSettings.get().baseUrl.equals(expectedBase) || !ServiceUrl.sameOrigin(uri.toString(), expectedBase) || ServiceUrl.insecure(uri.toString()))
                 throw new CatalogClient.Failure(401, "signin");
             builder.header("Authorization", header);
         }
@@ -712,7 +792,11 @@ public final class CapeHttp {
         }
         boolean noRedirects = auth || !method.equals("GET");
         Request request = builder.build();
-        return base == null ? externalExchange(request, noRedirects) : serviceExchange(base, request, noRedirects, image);
+        Reply reply = base == null ? externalExchange(request, noRedirects) : serviceExchange(base, request, noRedirects, image);
+        if (ClientSettings.get().localOnly) {
+            throw new CatalogClient.Failure(0, "offline");
+        }
+        return reply;
     }
 
     private static synchronized void countRequest() { sent++; }
@@ -740,7 +824,9 @@ public final class CapeHttp {
             }
             return reply;
         } catch (IOException error) {
-            EXTERNAL.failed(origin, ServiceResponse.transportFailure(error), null, false);
+            if (!ClientSettings.get().localOnly) {
+                EXTERNAL.failed(origin, ServiceResponse.transportFailure(error), null, false);
+            }
             throw error;
         }
     }
@@ -787,6 +873,7 @@ public final class CapeHttp {
         try {
             reply = exchange(request, noRedirects);
         } catch (IOException error) {
+            if (ClientSettings.get().localOnly) throw new CatalogClient.Failure(0, "offline");
             throw unavailable(base, request.method(), path, ServiceResponse.transportFailure(error), 0, null);
         }
         var reason = ServiceResponse.classify(request.method(), path, reply.status, reply.contentType,

@@ -1,10 +1,15 @@
 package dev.quarkos.capes;
 
+import com.sun.net.httpserver.HttpServer;
 import dev.quarkos.capes.client.harness.HarnessAuth;
 import dev.quarkos.capes.client.local.ClientSettings;
 import dev.quarkos.capes.client.local.Samples;
 import dev.quarkos.capes.client.net.CapeCalls;
 import dev.quarkos.capes.client.net.CapeHttp;
+import dev.quarkos.capes.client.net.CatalogClient;
+import dev.quarkos.capes.client.net.SiteApi;
+import dev.quarkos.capes.client.render.CapeBook;
+import dev.quarkos.capes.client.screen.CapeBoard;
 import dev.quarkos.capes.sim.CapeGeometry;
 import dev.quarkos.capes.client.screen.GalleryRows;
 import dev.quarkos.capes.client.net.GalleryPages;
@@ -14,11 +19,20 @@ import dev.quarkos.capes.sim.StripFrames;
 import dev.quarkos.capes.sim.WaveCloth;
 import org.junit.jupiter.api.Test;
 
+import java.lang.reflect.Field;
+import java.net.InetSocketAddress;
 import java.net.URI;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 
 import java.io.InputStream;
 
@@ -407,5 +421,187 @@ class CapeCoreTest {
         int[] pixels = new int[] {0xFF305F81, 0xFF305F90, 0xFF305F90, 0xFF305F90};
         assertTrue(LabyMark.placeholder(pixels));
         assertFalse(LabyMark.placeholder(new int[] {1, 2, 3, 4}));
+    }
+
+    @Test
+    void offlineToggleCancelsActiveHttpAndClearsTokenAndCaches() throws Exception {
+        verifyOfflineTeardown(true);
+    }
+
+    @Test
+    void settingsLoadReturningToOfflineCancelsActiveHttpAndClearsTokenAndCaches() throws Exception {
+        verifyOfflineTeardown(false);
+    }
+
+    @SuppressWarnings("unchecked")
+    private static void verifyOfflineTeardown(boolean viaBoardToggle) throws Exception {
+        CountDownLatch requestArrived = new CountDownLatch(1);
+        CountDownLatch releaseServer = new CountDownLatch(1);
+        HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        server.setExecutor(Executors.newCachedThreadPool());
+        server.createContext("/v1/health", exchange -> {
+            byte[] body = "{\"api\":1,\"ok\":true}".getBytes(StandardCharsets.UTF_8);
+            exchange.getResponseHeaders().set("Content-Type", "application/json");
+            exchange.sendResponseHeaders(200, body.length);
+            exchange.getResponseBody().write(body);
+            exchange.close();
+        });
+        server.createContext("/v1/catalog", exchange -> {
+            requestArrived.countDown();
+            try {
+                releaseServer.await(10, TimeUnit.SECONDS);
+            } catch (InterruptedException ignored) {
+                Thread.currentThread().interrupt();
+            }
+            exchange.close();
+        });
+        server.start();
+        var executor = Executors.newSingleThreadExecutor();
+        Path tempDir = Files.createTempDirectory("quarkos-capes-offline");
+        try {
+            String baseUrl = "http://127.0.0.1:" + server.getAddress().getPort();
+            ClientSettings settings = ClientSettings.get();
+            settings.localOnly = false;
+            settings.baseUrl = baseUrl;
+
+            // Populate all four bearer fields and CapeHttp / SiteApi / CapeBook caches.
+            setStatic(CapeHttp.class, "bearer", "secret-session-token");
+            setStatic(CapeHttp.class, "bearerBase", baseUrl);
+            setStatic(CapeHttp.class, "bearerPlayer", ID);
+            setStatic(CapeHttp.class, "bearerUntil", System.currentTimeMillis() + 3_600_000L);
+            setStatic(CapeHttp.class, "sourceConfig", baseUrl + ":true");
+            setStatic(CapeHttp.class, "verifiedBase", baseUrl);
+            ((Map<UUID, Long>) getStatic(CapeHttp.class, "ASSET_ATTEMPTS")).put(ID, System.currentTimeMillis());
+            ((Map<UUID, Long>) getStatic(CapeHttp.class, "PROVIDER_ATTEMPTS")).put(ID, System.currentTimeMillis());
+            ((Set<UUID>) getStatic(CapeHttp.class, "ASSETS_PENDING")).add(ID);
+            ((Set<UUID>) getStatic(CapeHttp.class, "PROVIDERS_PENDING")).add(ID);
+            ((Set<String>) getStatic(CapeHttp.class, "PROBES_PENDING")).add(baseUrl);
+
+            ((Map<UUID, String>) getStatic(SiteApi.class, "REMOTE")).put(ID, "ours/cape-1");
+            ((Map<UUID, String>) getStatic(SiteApi.class, "PENDING_IMAGES")).put(ID, "ours/cape-1");
+            ((Set<String>) getStatic(SiteApi.class, "PENDING")).add("/v1/players/wearing?uuids=" + ID);
+            setStatic(SiteApi.class, "config", baseUrl + "false");
+            int generationBefore = SiteApi.generation();
+
+            CapeBook.remote(ID, new CapeBook.Remote("flat", false, 1, 64, 32, new int[] {100}, null, "accepted"));
+            ((Map<UUID, String>) getStatic(CapeBook.class, "TEXTURE_KEYS")).put(ID, "remote/" + ID);
+            CapeBook.provider(ID, "provider/" + ID, "optifine");
+
+            // Use GET (HTTP) for board toggle test and POST with bearer (PRIVATE_HTTP) for settings reload test.
+            String method = viaBoardToggle ? "GET" : "POST";
+            String token = viaBoardToggle ? null : "secret-session-token";
+            Future<Throwable> callResult = executor.submit(() -> {
+                try {
+                    CapeHttp.siteExchange(method, baseUrl + "/v1/catalog", token, null, null);
+                    return null;
+                } catch (Throwable t) {
+                    return t;
+                }
+            });
+
+            assertTrue(requestArrived.await(3, TimeUnit.SECONDS), "HTTP request should be in-flight");
+            long cancelStartNanos = System.nanoTime();
+
+            if (viaBoardToggle) {
+                CapeBoard.localOnly(true);
+            } else {
+                Path offlineFile = tempDir.resolve("quarkos_capes.json");
+                Files.writeString(offlineFile, "{\"localOnly\":true}");
+                ClientSettings.load(offlineFile);
+            }
+
+            Throwable thrown = callResult.get(3, TimeUnit.SECONDS);
+            long elapsedMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - cancelStartNanos);
+            assertTrue(ClientSettings.get().localOnly);
+            assertTrue(thrown instanceof CatalogClient.Failure failure && "offline".equals(failure.key),
+                    "Expected offline Failure on cancellation, got: " + thrown);
+            assertTrue(elapsedMs < 3000, "In-flight request should cancel immediately, took " + elapsedMs + "ms");
+
+            // All four bearer fields must be cleared.
+            assertNull(getStatic(CapeHttp.class, "bearer"));
+            assertNull(getStatic(CapeHttp.class, "bearerBase"));
+            assertNull(getStatic(CapeHttp.class, "bearerPlayer"));
+            assertEquals(0L, getStatic(CapeHttp.class, "bearerUntil"));
+
+            // CapeHttp caches and state must be cleared.
+            assertTrue(((Map<?, ?>) getStatic(CapeHttp.class, "ASSET_ATTEMPTS")).isEmpty());
+            assertTrue(((Map<?, ?>) getStatic(CapeHttp.class, "PROVIDER_ATTEMPTS")).isEmpty());
+            assertTrue(((Set<?>) getStatic(CapeHttp.class, "ASSETS_PENDING")).isEmpty());
+            assertTrue(((Set<?>) getStatic(CapeHttp.class, "PROVIDERS_PENDING")).isEmpty());
+            assertTrue(((Set<?>) getStatic(CapeHttp.class, "PROBES_PENDING")).isEmpty());
+            assertEquals("", getStatic(CapeHttp.class, "sourceConfig"));
+            assertNull(getStatic(CapeHttp.class, "verifiedBase"));
+
+            // SiteApi and CapeBook caches must be cleared without render-thread failures.
+            assertTrue(((Map<?, ?>) getStatic(SiteApi.class, "REMOTE")).isEmpty());
+            assertTrue(((Map<?, ?>) getStatic(SiteApi.class, "PENDING_IMAGES")).isEmpty());
+            assertTrue(((Set<?>) getStatic(SiteApi.class, "PENDING")).isEmpty());
+            assertEquals("", getStatic(SiteApi.class, "config"));
+            assertTrue(SiteApi.generation() > generationBefore);
+            assertNull(CapeBook.remote(ID));
+            assertTrue(((Map<?, ?>) getStatic(CapeBook.class, "TEXTURE_KEYS")).isEmpty());
+            assertTrue(((Map<?, ?>) getStatic(CapeBook.class, "PROVIDER")).isEmpty());
+
+            // User-initiated cancellation should not poison health backoff when returning online.
+            CapeBoard.localOnly(false);
+            assertNull(CapeHttp.serviceIssue());
+        } finally {
+            releaseServer.countDown();
+            server.stop(0);
+            executor.shutdownNow();
+            ClientSettings.load(tempDir.resolve("missing.json"));
+            Files.deleteIfExists(tempDir.resolve("quarkos_capes.json"));
+            Files.deleteIfExists(tempDir);
+        }
+    }
+
+    @Test
+    void rawThrowsOfflineFailureWhenToggledOfflineMidRequest() throws Exception {
+        HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        server.setExecutor(Executors.newCachedThreadPool());
+        server.createContext("/v1/health", exchange -> {
+            byte[] body = "{\"api\":1,\"ok\":true}".getBytes(StandardCharsets.UTF_8);
+            exchange.getResponseHeaders().set("Content-Type", "application/json");
+            exchange.sendResponseHeaders(200, body.length);
+            exchange.getResponseBody().write(body);
+            exchange.close();
+        });
+        server.createContext("/external.png", exchange -> {
+            ClientSettings.get().localOnly = true;
+            byte[] body = Samples.cloakPng();
+            exchange.getResponseHeaders().set("Content-Type", "image/png");
+            exchange.sendResponseHeaders(200, body.length);
+            exchange.getResponseBody().write(body);
+            exchange.close();
+        });
+        server.start();
+        Path tempDir = Files.createTempDirectory("quarkos-capes-raw-offline");
+        try {
+            String baseUrl = "http://127.0.0.1:" + server.getAddress().getPort();
+            ClientSettings settings = ClientSettings.get();
+            settings.localOnly = false;
+            settings.baseUrl = baseUrl;
+
+            CatalogClient.Failure failure = assertThrows(CatalogClient.Failure.class,
+                    () -> CapeHttp.siteImage(baseUrl, "http://localhost:" + server.getAddress().getPort() + "/external.png"));
+            assertEquals(0, failure.status);
+            assertEquals("offline", failure.key);
+        } finally {
+            server.stop(0);
+            ClientSettings.load(tempDir.resolve("missing.json"));
+            Files.deleteIfExists(tempDir);
+        }
+    }
+
+    private static Object getStatic(Class<?> type, String name) throws Exception {
+        Field field = type.getDeclaredField(name);
+        field.setAccessible(true);
+        return field.get(null);
+    }
+
+    private static void setStatic(Class<?> type, String name, Object value) throws Exception {
+        Field field = type.getDeclaredField(name);
+        field.setAccessible(true);
+        field.set(null, value);
     }
 }
