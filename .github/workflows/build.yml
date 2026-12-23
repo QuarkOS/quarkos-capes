@@ -38,8 +38,17 @@ jobs:
         run: |
           chmod +x ./gradlew scripts/release.sh
           ./scripts/release.sh --no-daemon -PallowLocalService=true
+      - name: Read mod version
+        id: meta
+        run: |
+          VERSION=$(sed -nE 's/^[[:space:]]*mod\.version[[:space:]]*=[[:space:]]*"([^"]+)"[[:space:]]*(#.*)?$/\1/p' stonecutter.properties.toml | head -n 1)
+          if [ -z "$VERSION" ]; then
+            echo "Failed to read mod.version from stonecutter.properties.toml" >&2
+            exit 1
+          fi
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@v4
         with:
-          name: quarkos-capes-1.0.0
+          name: quarkos-capes-${{ steps.meta.outputs.version }}
           path: dist/
           if-no-files-found: error

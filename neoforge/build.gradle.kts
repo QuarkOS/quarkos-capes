@@ -26,17 +26,12 @@ data class NeoForgeNode(
     val cloth: String?,
 )
 
-val modVersion = "1.0.0"
-val releaseBuild = providers.gradleProperty("release").orNull == "true" ||
-    gradle.startParameter.taskNames.any { it.substringAfterLast(':') == "releaseAll" }
+apply(from = rootProject.file("gradle/common-loader.gradle.kts"))
 
-fun quarkosUrl(name: String): String {
-    val value = providers.gradleProperty("quarkos.$name").orNull?.trim().orEmpty()
-    if (value.isEmpty()) {
-        throw GradleException("Set quarkos.$name in gradle.properties")
-    }
-    return value
-}
+val modVersion: String by extra
+val quarkosUrl: (String) -> String by extra
+val configureMixinFiltering: (ProcessResources, String, String, Boolean) -> Unit by extra
+val devFlagsDir: Provider<Directory> by extra
 
 fun clothRange(version: String): String {
     val parts = version.split('.')
@@ -124,27 +119,6 @@ if (neoNode == null) {
     val sourceSets = extensions.getByType(org.gradle.api.tasks.SourceSetContainer::class.java)
     val mainSource = sourceSets.named("main")
     val chiseledMain = layout.buildDirectory.dir("generated/stonecutter/main")
-    val devFlagsDir = layout.buildDirectory.dir("generated/devflags")
-    val writeDevFlags = tasks.register("writeDevFlags") {
-        val out = devFlagsDir.map { it.file("dev/quarkos/capes/DevFlags.java") }
-        outputs.file(out)
-        inputs.property("release", releaseBuild)
-        doLast {
-            val file = out.get().asFile
-            file.parentFile.mkdirs()
-            val enabled = !releaseBuild
-            file.writeText(
-                """
-                package dev.quarkos.capes;
-                public final class DevFlags {
-                    public static final boolean HARNESS = $enabled;
-                    public static final boolean CATALOG = $enabled;
-                    private DevFlags() {}
-                }
-                """.trimIndent() + "\n"
-            )
-        }
-    }
     gradle.projectsEvaluated {
         val main = mainSource.get()
         main.java.setSrcDirs(listOf(chiseledMain.get().dir("java").asFile, devFlagsDir.get().asFile))
@@ -152,7 +126,6 @@ if (neoNode == null) {
     }
     tasks.named("compileJava") {
         dependsOn("stonecutterGenerate")
-        dependsOn(writeDevFlags)
     }
     tasks.named("processResources") { dependsOn("stonecutterGenerate") }
 
@@ -236,26 +209,22 @@ side = "CLIENT"
             "source" to quarkosUrl("source"),
             "issues" to quarkosUrl("issues"),
         )
+        inputs.property("version", props.getValue("version"))
         inputs.property("neo_dep", node.neoVersion)
         inputs.property("minecraft", minecraftVersion)
         inputs.property("homepage", props.getValue("homepage"))
         inputs.property("source", props.getValue("source"))
         inputs.property("issues", props.getValue("issues"))
         inputs.property("cloth_note", clothNote)
-        inputs.property("releaseBuild", releaseBuild)
         filesMatching("META-INF/neoforge.mods.toml") {
             expand(props)
         }
-        val legacyCapeMixin = minecraftVersion != "1.21.11"
-        filesMatching("quarkos_capes.mixins.json") {
-            filter { line ->
-                var next = if (legacyCapeMixin) line.replace("ElytraTextureMixin\"", "ElytraTextureMixin121\"") else line
-                if (releaseBuild) {
-                    next = next.replace(", \"ShotCameraMixin\", \"ShotSkinMixin\"", "")
-                }
-                next
-            }
-        }
+        configureMixinFiltering(
+            this,
+            minecraftVersion,
+            "JAVA_21",
+            false,
+        )
         exclude("fabric.mod.json")
         exclude("META-INF/mods.toml")
         exclude("**/*.accesswidener")
@@ -271,16 +240,6 @@ side = "CLIENT"
         }
         manifest {
             attributes["MixinConfigs"] = "quarkos_capes.mixins.json"
-        }
-        if (releaseBuild) {
-            exclude("dev/quarkos/capes/client/harness/**")
-            exclude("dev/quarkos/capes/client/net/LabyCatalog.class")
-            exclude("dev/quarkos/capes/client/net/LabyCatalog\$*.class")
-            exclude("dev/quarkos/capes/client/net/LabyBrowse.class")
-            exclude("dev/quarkos/capes/client/net/LabyBrowse\$*.class")
-            exclude("dev/quarkos/capes/client/render/LabyWear.class")
-            exclude("dev/quarkos/capes/client/mixin/ShotCameraMixin.class")
-            exclude("dev/quarkos/capes/client/mixin/ShotSkinMixin.class")
         }
     }
 

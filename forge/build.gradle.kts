@@ -519,17 +519,12 @@ data class ForgeNode(
     val cloth: String?,
 )
 
-val modVersion = "1.0.0"
-val releaseBuild = providers.gradleProperty("release").orNull == "true" ||
-    gradle.startParameter.taskNames.any { it.substringAfterLast(':') == "releaseAll" }
+apply(from = rootProject.file("gradle/common-loader.gradle.kts"))
 
-fun quarkosUrl(name: String): String {
-    val value = providers.gradleProperty("quarkos.$name").orNull?.trim().orEmpty()
-    if (value.isEmpty()) {
-        throw GradleException("Set quarkos.$name in gradle.properties")
-    }
-    return value
-}
+val modVersion: String by extra
+val quarkosUrl: (String) -> String by extra
+val configureMixinFiltering: (ProcessResources, String, String, Boolean) -> Unit by extra
+val devFlagsDir: Provider<Directory> by extra
 
 fun clothRange(version: String): String {
     val parts = version.split('.')
@@ -615,27 +610,6 @@ if (forgeNode == null) {
     val sourceSets = extensions.getByType(org.gradle.api.tasks.SourceSetContainer::class.java)
     val mainSource = sourceSets.named("main")
     val chiseledMain = layout.buildDirectory.dir("generated/stonecutter/main")
-    val devFlagsDir = layout.buildDirectory.dir("generated/devflags")
-    val writeDevFlags = tasks.register("writeDevFlags") {
-        val out = devFlagsDir.map { it.file("dev/quarkos/capes/DevFlags.java") }
-        outputs.file(out)
-        inputs.property("release", releaseBuild)
-        doLast {
-            val file = out.get().asFile
-            file.parentFile.mkdirs()
-            val enabled = !releaseBuild
-            file.writeText(
-                """
-                package dev.quarkos.capes;
-                public final class DevFlags {
-                    public static final boolean HARNESS = $enabled;
-                    public static final boolean CATALOG = $enabled;
-                    private DevFlags() {}
-                }
-                """.trimIndent() + "\n"
-            )
-        }
-    }
     gradle.projectsEvaluated {
         val main = mainSource.get()
         main.java.setSrcDirs(listOf(chiseledMain.get().dir("java").asFile, devFlagsDir.get().asFile))
@@ -644,7 +618,6 @@ if (forgeNode == null) {
     }
     tasks.named("compileJava") {
         dependsOn("stonecutterGenerate")
-        dependsOn(writeDevFlags)
     }
     tasks.named("processResources") { dependsOn("stonecutterGenerate") }
     runs.register("client") {
@@ -770,30 +743,22 @@ side = "CLIENT"
             "source" to quarkosUrl("source"),
             "issues" to quarkosUrl("issues"),
         )
+        inputs.property("version", props.getValue("version"))
         inputs.property("forge_dep", node.forgeDep)
         inputs.property("minecraft", minecraftVersion)
         inputs.property("homepage", props.getValue("homepage"))
         inputs.property("source", props.getValue("source"))
         inputs.property("issues", props.getValue("issues"))
         inputs.property("cloth_note", clothNote)
-        inputs.property("releaseBuild", releaseBuild)
-        inputs.property("mixinJava", if (minecraftVersion == "1.20.1") "JAVA_17" else "JAVA_21")
         filesMatching("META-INF/mods.toml") {
             expand(props)
         }
-        val legacyCapeMixin = minecraftVersion != "1.21.11"
-        filesMatching("quarkos_capes.mixins.json") {
-            filter { line ->
-                var next = if (legacyCapeMixin) line.replace("ElytraTextureMixin\"", "ElytraTextureMixin121\"") else line
-                if (releaseBuild) {
-                    next = next.replace(", \"ShotCameraMixin\", \"ShotSkinMixin\"", "")
-                }
-                if (minecraftVersion == "1.20.1") {
-                    next = next.replace("JAVA_21", "JAVA_17")
-                }
-                next
-            }
-        }
+        configureMixinFiltering(
+            this,
+            minecraftVersion,
+            if (minecraftVersion == "1.20.1") "JAVA_17" else "JAVA_21",
+            false,
+        )
         exclude("fabric.mod.json")
         exclude("**/*.accesswidener")
         exclude("META-INF/neoforge.mods.toml")
@@ -882,16 +847,6 @@ side = "CLIENT"
                     compileClasspath.get().files
                 )
             }
-        }
-        if (releaseBuild) {
-            exclude("dev/quarkos/capes/client/harness/**")
-            exclude("dev/quarkos/capes/client/net/LabyCatalog.class")
-            exclude("dev/quarkos/capes/client/net/LabyCatalog\$*.class")
-            exclude("dev/quarkos/capes/client/net/LabyBrowse.class")
-            exclude("dev/quarkos/capes/client/net/LabyBrowse\$*.class")
-            exclude("dev/quarkos/capes/client/render/LabyWear.class")
-            exclude("dev/quarkos/capes/client/mixin/ShotCameraMixin.class")
-            exclude("dev/quarkos/capes/client/mixin/ShotSkinMixin.class")
         }
     }
 
