@@ -1,6 +1,7 @@
 package dev.quarkos.capes.release;
 
 import java.net.URI;
+import java.util.Collection;
 
 /**
  * Rejects a release service URL that is loopback, link-local, or a documentation name.
@@ -8,6 +9,28 @@ import java.net.URI;
  */
 public final class ReleaseServicePolicy {
     private ReleaseServicePolicy() {
+    }
+
+    public static boolean isReleaseBuild(String releaseProperty, Collection<String> taskNames) {
+        if ("true".equals(releaseProperty)) {
+            return true;
+        }
+        if (taskNames == null) {
+            return false;
+        }
+        for (String taskName : taskNames) {
+            if (taskName == null) continue;
+            int colon = taskName.lastIndexOf(':');
+            String simpleName = colon >= 0 ? taskName.substring(colon + 1) : taskName;
+            if ("releaseAll".equals(simpleName)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    public static void validateWriteServiceDefault(String value, boolean releaseBuild, boolean allowLocalService) {
+        validate(value, !releaseBuild || allowLocalService);
     }
 
     public static void validate(String value, boolean allowLocal) {

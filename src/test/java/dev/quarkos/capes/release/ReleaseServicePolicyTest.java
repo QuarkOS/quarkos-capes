@@ -2,10 +2,47 @@ package dev.quarkos.capes.release;
 
 import org.junit.jupiter.api.Test;
 
+import java.util.List;
+
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class ReleaseServicePolicyTest {
+    @Test void releaseBuildDetectionMatchesGradleRules() {
+        assertTrue(ReleaseServicePolicy.isReleaseBuild("true", List.of()));
+        assertTrue(ReleaseServicePolicy.isReleaseBuild("false", List.of("releaseAll")));
+        assertTrue(ReleaseServicePolicy.isReleaseBuild(null, List.of(":releaseAll")));
+        assertFalse(ReleaseServicePolicy.isReleaseBuild(null, List.of(":1.21.11:test")));
+        assertFalse(ReleaseServicePolicy.isReleaseBuild("false", List.of(":1.21.11:runClient", ":1.21.11:build")));
+    }
+
+    @Test void writeServiceDefaultEnforcesReleaseBuildAndAllowLocalGating() {
+        // Release build without allowLocalService rejects local/documentation URLs and public HTTP, accepts public HTTPS.
+        assertThrows(IllegalArgumentException.class,
+                () -> ReleaseServicePolicy.validateWriteServiceDefault("http://127.0.0.1:8787", true, false));
+        assertThrows(IllegalArgumentException.class,
+                () -> ReleaseServicePolicy.validateWriteServiceDefault("https://capes.example.com", true, false));
+        assertThrows(IllegalArgumentException.class,
+                () -> ReleaseServicePolicy.validateWriteServiceDefault("http://capes.quarkos.dev", true, false));
+        assertDoesNotThrow(
+                () -> ReleaseServicePolicy.validateWriteServiceDefault("https://capes.quarkos.dev", true, false));
+
+        // Release build with explicit allowLocalService=true allows local URLs, still rejects public HTTP & malformed URLs.
+        assertDoesNotThrow(
+                () -> ReleaseServicePolicy.validateWriteServiceDefault("http://127.0.0.1:8787", true, true));
+        assertThrows(IllegalArgumentException.class,
+                () -> ReleaseServicePolicy.validateWriteServiceDefault("http://capes.quarkos.dev", true, true));
+        assertThrows(IllegalArgumentException.class,
+                () -> ReleaseServicePolicy.validateWriteServiceDefault("ftp://capes.quarkos.dev", true, true));
+
+        // Non-release developer builds allow local URLs even when allowLocalService=false, still reject public HTTP.
+        assertDoesNotThrow(
+                () -> ReleaseServicePolicy.validateWriteServiceDefault("http://127.0.0.1:8787", false, false));
+        assertThrows(IllegalArgumentException.class,
+                () -> ReleaseServicePolicy.validateWriteServiceDefault("http://capes.quarkos.dev", false, false));
+    }
     @Test void localAndDocumentationHostsNeedTheExplicitOverride() {
         for (String blocked : new String[] {
                 "http://127.0.0.1:8787",
