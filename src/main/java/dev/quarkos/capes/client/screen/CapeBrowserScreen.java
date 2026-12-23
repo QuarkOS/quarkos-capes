@@ -77,9 +77,18 @@ abstract class CapeBrowserScreen<T> extends CapeUiScreen {
     protected boolean localOnly() { return ClientSettings.get().localOnly; }
     protected CapeHttp.ServiceIssue serviceIssue() { return null; }
     protected final boolean offline() { return localOnly() || serviceIssue() != null; }
+    protected boolean filterActiveOffline(int index) { return false; }
+    protected Component offlineHeading() { return text("site.offline_title"); }
+    protected Component offlineDetail() { return text("site.offline_help"); }
+    protected Component offlineNote() { return null; }
+    protected Component offlineActionLabel() { return text("site.go_online"); }
+    protected void enableOnline() {
+        CapeBoard.localOnly(false);
+        CapeBoard.save(ignored -> { });
+    }
     protected Action headerAction() { return null; }
     protected Component creditNotice(T item) { return null; }
-    protected void openedOnline() { }
+    protected boolean openedOnline() { return true; }
     protected String namespace() { return "gallery"; }
     public final List<T> items() { return items; }
     public final T selected() { return selected; }
@@ -89,8 +98,8 @@ abstract class CapeBrowserScreen<T> extends CapeUiScreen {
     public final boolean thumbnailReady(T item) { return art.containsKey(key(item)); }
     public final String unavailableUrl() { return displayedIssue == null ? "" : displayedIssue.url(); }
     public final Component emptyHeading() {
-        return text(displayedIssue != null ? "site.unreachable"
-                : localOnly() ? "site.offline_title" : loading ? "status.loading" : "ui.no_capes");
+        return displayedIssue != null ? text("site.unreachable")
+                : localOnly() ? offlineHeading() : text(loading ? "status.loading" : "ui.no_capes");
     }
     protected final OwnerCape draft() { return draft; }
 
@@ -170,7 +179,7 @@ abstract class CapeBrowserScreen<T> extends CapeUiScreen {
             statusLine = new Rect(0, 0, 0, 0);
             search = null;
             emptyY = body.centerY() - 28;
-            emptyAction("site.retry_action", wrongService() ? 39 : 28, this::retryService);
+            emptyAction(text("site.retry_action"), wrongService() ? 39 : 28, this::retryService);
             return;
         }
         // Move paging into the header when two card rows need the full body height.
@@ -199,7 +208,7 @@ abstract class CapeBrowserScreen<T> extends CapeUiScreen {
             button(filter.label(), filterRow.cell(i, filters.size(), 4), Face.CYCLE, () -> {
                 filter.cycle().run();
                 submitSearch();
-            }).active = !offline;
+            }).active = !offline || filterActiveOffline(i);
         }
 
         body = compact ? CapeGridLayout.gridPanel(frame, controlsY + 24, frame.bottom(), sideWidth) : regularBody;
@@ -247,14 +256,15 @@ abstract class CapeBrowserScreen<T> extends CapeUiScreen {
             addActions(actions, new Rect(frame.right() - compactActionWidth, footerY, compactActionWidth, CapeTheme.CONTROL));
         }
 
-        emptyY = body.centerY() - (offline ? 24 : 4);
-        if (offline) emptyAction("site.go_online", 28, this::goOnline);
+        boolean hasExtra = offline && displayedIssue == null && offlineNote() != null;
+        emptyY = body.centerY() - (offline ? (hasExtra ? 28 : 24) : 4);
+        if (offline) emptyAction(offlineActionLabel(), hasExtra ? 39 : 28, this::goOnline);
     }
 
-    private void emptyAction(String label, int offset, Runnable action) {
-        int w = Math.min(112, body.width() - 16);
+    private void emptyAction(Component label, int offset, Runnable action) {
+        int w = Math.min(Math.max(112, font.width(label) + 18), body.width() - 16);
         int y = Math.min(body.bottom() - CapeTheme.CONTROL - 4, emptyY + offset);
-        button(text(label), new Rect(body.centerX() - w / 2, Math.max(body.y() + 3, y), w, CapeTheme.CONTROL),
+        button(label, new Rect(body.centerX() - w / 2, Math.max(body.y() + 3, y), w, CapeTheme.CONTROL),
                 Face.PRIMARY, action);
     }
 
@@ -271,8 +281,7 @@ abstract class CapeBrowserScreen<T> extends CapeUiScreen {
     }
 
     private void goOnline() {
-        CapeBoard.localOnly(false);
-        CapeBoard.save(ignored -> { });
+        enableOnline();
         submitSearch();
     }
 
@@ -305,9 +314,8 @@ abstract class CapeBrowserScreen<T> extends CapeUiScreen {
             status = result.status();
             loading = false;
             rebuild();
-            if (!openedOnline) {
+            if (!openedOnline && openedOnline()) {
                 openedOnline = true;
-                openedOnline();
             }
         }, error -> {
             if (!current(ticket)) return;
@@ -465,10 +473,11 @@ abstract class CapeBrowserScreen<T> extends CapeUiScreen {
         int y = offline ? Math.max(body.y() + 3, emptyY) : emptyY;
         CapeTheme.centered(graphics, font, emptyHeading(), body.centerX(), y, body.width() - 12, CapeTheme.TEXT);
         if (offline && body.height() >= 63) {
-            Component detail = displayedIssue == null ? text("site.offline_help") : Component.literal(displayedIssue.url());
+            Component detail = displayedIssue == null ? offlineDetail() : Component.literal(displayedIssue.url());
             CapeTheme.centered(graphics, font, detail, body.centerX(), y + 12, body.width() - 12, CapeTheme.MUTED);
-            if (wrongService()) {
-                CapeTheme.centered(graphics, font, text("site.wrong_service"), body.centerX(), y + 23, body.width() - 12, CapeTheme.MUTED);
+            Component extra = displayedIssue == null ? offlineNote() : (wrongService() ? text("site.wrong_service") : null);
+            if (extra != null) {
+                CapeTheme.centered(graphics, font, extra, body.centerX(), y + 23, body.width() - 12, CapeTheme.MUTED);
             }
         }
     }

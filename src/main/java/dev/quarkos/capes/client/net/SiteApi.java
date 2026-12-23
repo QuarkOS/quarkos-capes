@@ -41,16 +41,22 @@ public final class SiteApi {
     public static boolean hasReference(UUID id) { return REMOTE.containsKey(id); }
     public static String message(String key) { return Component.translatable("text.quarkos_capes.site." + key).getString(); }
     @FunctionalInterface public interface Work<T> { T run() throws Exception; }
+    private static String blockedKey(ClientSettings settings) {
+        return settings.localOnly ? "offline" : "service_disabled";
+    }
     public static <T> void work(Work<T> work, Consumer<T> ok, Consumer<String> fail) {
-        if (ClientSettings.get().localOnly) { fail.accept(message("offline")); return; }
-        String base = ClientSettings.get().baseUrl;
+        ClientSettings initial = ClientSettings.get();
+        if (!initial.capeServiceEnabled()) { fail.accept(message(blockedKey(initial))); return; }
+        String base = initial.baseUrl;
         if (!CapeHttp.execute(() -> {
             try {
-                if (ClientSettings.get().localOnly || !base.equals(ClientSettings.get().baseUrl)) throw new CatalogClient.Failure(0,"offline");
+                ClientSettings before = ClientSettings.get();
+                if (!before.capeServiceEnabled() || !base.equals(before.baseUrl)) throw new CatalogClient.Failure(0, blockedKey(before));
                 T result = work.run();
                 Minecraft.getInstance().execute(() -> {
-                    if (!ClientSettings.get().localOnly && base.equals(ClientSettings.get().baseUrl)) ok.accept(result);
-                    else fail.accept(message("offline"));
+                    ClientSettings latest = ClientSettings.get();
+                    if (latest.capeServiceEnabled() && base.equals(latest.baseUrl)) ok.accept(result);
+                    else fail.accept(message(blockedKey(latest)));
                 });
             } catch (Exception e) { Minecraft.getInstance().execute(() -> fail.accept(failure(e))); }
         })) fail.accept(message("busy"));
@@ -108,8 +114,9 @@ public final class SiteApi {
         return cape;
     }
     public static void image(CatalogClient.Item item, Consumer<byte[]> ok, Consumer<String> fail) {
-        if (ClientSettings.get().localOnly) { fail.accept(message("offline")); return; }
-        String base = ClientSettings.get().baseUrl;
+        ClientSettings initial = ClientSettings.get();
+        if (!initial.capeServiceEnabled()) { fail.accept(message(blockedKey(initial))); return; }
+        String base = initial.baseUrl;
         if (!CapeHttp.download(() -> {
             try {
                 byte[] bytes = CapeHttp.siteImage(base, item.textureUrl());
@@ -119,8 +126,9 @@ public final class SiteApi {
                 }
                 byte[] png = CatalogTexture.localPng(item, bytes);
                 Minecraft.getInstance().execute(() -> {
-                    if (!ClientSettings.get().localOnly && base.equals(ClientSettings.get().baseUrl)) ok.accept(png);
-                    else fail.accept(message("offline"));
+                    ClientSettings latest = ClientSettings.get();
+                    if (latest.capeServiceEnabled() && base.equals(latest.baseUrl)) ok.accept(png);
+                    else fail.accept(message(blockedKey(latest)));
                 });
             } catch (Exception e) { Minecraft.getInstance().execute(() -> fail.accept(failure(e))); }
         })) fail.accept(message("busy"));
@@ -130,14 +138,15 @@ public final class SiteApi {
         REMOTE.keySet().removeIf(id -> PlayerFacts.byUuid(id) == null);
         PENDING_IMAGES.keySet().removeIf(id -> PlayerFacts.byUuid(id) == null);
         ClientSettings s = ClientSettings.get();
-        String now = s.baseUrl + s.localOnly + s.showOthers + s.enableLabyMod;
+        String now = s.baseUrl + s.localOnly + s.showOthers + s.enableCapeService + s.enableLabyMod;
         if (!now.equals(config)) { config = now; tick = 0; REMOTE.clear(); PENDING_IMAGES.clear(); remoteGeneration++; CapeBook.clearPlayers(); }
-        if (client.level == null || s.localOnly || !s.showOthers || tick++ % 600 != 0) return;
+        if (client.level == null || !s.capeServiceEnabled() || !s.showOthers || tick++ % 600 != 0) return;
         List<UUID> ids = new ArrayList<>();
         for (var player : client.level.players()) if (player != client.player) ids.add(player.getUUID());
         for (List<UUID> chunk : CatalogClient.chunks(ids)) poll(chunk);
     }
     public static void poll(List<UUID> ids) {
+        if (!ClientSettings.get().capeServiceEnabled()) return;
         int request = remoteGeneration;
         String base = ClientSettings.get().baseUrl;
         String path = "/v1/players/wearing?uuids=" + String.join(",",ids.stream().map(UUID::toString).toList());
@@ -151,7 +160,7 @@ public final class SiteApi {
     }
     private static void remote(UUID id, CatalogClient.Item item) {
         ClientSettings s = ClientSettings.get();
-        if (s.localOnly || !s.showOthers || PlayerFacts.byUuid(id) == null) return;
+        if (!s.capeServiceEnabled() || !s.showOthers || PlayerFacts.byUuid(id) == null) return;
         if (item == null || (item.source().equals("labymod") && !s.enableLabyMod)) {
             PENDING_IMAGES.remove(id);
             if (REMOTE.remove(id) != null) CapeBook.remote(id,null);
@@ -166,7 +175,7 @@ public final class SiteApi {
         image(item, png -> {
             if (request != remoteGeneration || !PENDING_IMAGES.remove(id, identity)) return;
             ClientSettings latest = ClientSettings.get();
-            if (PlayerFacts.byUuid(id) == null || !latest.showOthers || latest.localOnly || (item.source().equals("labymod") && !latest.enableLabyMod)) return;
+            if (PlayerFacts.byUuid(id) == null || !latest.showOthers || !latest.capeServiceEnabled() || (item.source().equals("labymod") && !latest.enableLabyMod)) return;
             OwnerCape cape = owner(item,png);
             var texture = CapeTextures.upload(CapeBook.textureKey(id),png,false,false);
             if (texture == null) return;

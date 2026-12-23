@@ -83,6 +83,7 @@ final class ClothCapeScreen {
 
         ConfigCategory sources = builder.getOrCreateCategory(text("tab.sources"));
         sources.addEntry(fields.startTextDescription(text("sources.help")).build());
+        toggle(fields, sources, edits, "cape_service", settings.enableCapeService, false, CapeBoard::capeService);
         for (String provider : CapeCalls.PROVIDERS) {
             toggle(fields, sources, edits, provider, settings.providerEnabled(provider), false, value -> CapeBoard.provider(provider, value));
         }
@@ -96,7 +97,7 @@ final class ClothCapeScreen {
 
         ConfigCategory advanced = builder.getOrCreateCategory(text("tab.advanced"));
         toggle(fields, advanced, edits, "local_only", settings.localOnly, true, CapeBoard::localOnly);
-        toggle(fields, advanced, edits, "show_others", settings.showOthers, true, CapeBoard::showOthers);
+        toggle(fields, advanced, edits, "show_others", settings.showOthers, false, CapeBoard::showOthers);
         toggle(fields, advanced, edits, "elytra", settings.enableElytraTexture, true, CapeBoard::elytra);
         var back = fields.startBooleanToggle(text("preview.back"), CapeBook.previewBack).setDefaultValue(true).build();
         advanced.addEntry(back);

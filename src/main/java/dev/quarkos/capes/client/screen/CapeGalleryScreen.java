@@ -115,7 +115,7 @@ public final class CapeGalleryScreen extends CapeBrowserScreen<CapeGalleryScreen
                         && (id.contains(needle) || name.toLowerCase(Locale.ROOT).contains(needle))) samples.put(name.trim(), row);
             }
         }
-        if (source == 1 || ClientSettings.get().localOnly) {
+        if (source == 1 || !ClientSettings.get().capeServiceEnabled()) {
             ready.accept(results(List.copyOf(samples.values()), null, ""));
             return;
         }

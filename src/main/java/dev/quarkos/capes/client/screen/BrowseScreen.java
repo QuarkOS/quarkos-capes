@@ -140,10 +140,37 @@ public final class BrowseScreen extends CapeBrowserScreen<CatalogClient.Item> {
         }
     }
 
+    private String currentSource() { return SOURCES.get(source); }
+    private boolean isLabySource() { return LabyGallery.SOURCE.equals(currentSource()); }
+
     @Override protected String namespace() { return "browse"; }
-    @Override protected boolean localOnly() { return catalog.offline(); }
+    @Override protected boolean localOnly() {
+        if (catalog != SITE) return catalog.offline();
+        ClientSettings settings = ClientSettings.get();
+        return settings.localOnly || (isLabySource() ? !settings.enableLabyMod : !settings.enableCapeService);
+    }
+    @Override protected boolean filterActiveOffline(int index) { return index == 0; }
+    @Override protected Component offlineHeading() {
+        if (ClientSettings.get().localOnly) return text("offline_title");
+        return text(isLabySource() ? "labymod_off_title" : "service_off_title");
+    }
+    @Override protected Component offlineDetail() {
+        if (isLabySource()) return text("labymod_opt_in_hosts");
+        return Component.translatable("text.quarkos_capes.site.service_opt_in_host", ClientSettings.get().baseUrl);
+    }
+    @Override protected Component offlineNote() { return text("polling_stays_off"); }
+    @Override protected Component offlineActionLabel() {
+        if (ClientSettings.get().localOnly) return text("go_online");
+        return text(isLabySource() ? "enable_labymod" : "enable_service");
+    }
+    @Override protected void enableOnline() {
+        CapeBoard.localOnly(false);
+        if (isLabySource()) CapeBoard.provider(LabyGallery.SOURCE, true);
+        else CapeBoard.capeService(true);
+        CapeBoard.save(ignored -> { });
+    }
     @Override protected CapeHttp.ServiceIssue serviceIssue() {
-        return catalog == SITE && !LabyGallery.SOURCE.equals(SOURCES.get(source)) ? CapeHttp.serviceIssue() : null;
+        return catalog == SITE && !isLabySource() ? CapeHttp.serviceIssue() : null;
     }
     @Override protected boolean equipped(CatalogClient.Item item) { return isWearing(item); }
     @Override protected String key(CatalogClient.Item item) { return item.source() + "/" + item.id(); }
@@ -197,8 +224,8 @@ public final class BrowseScreen extends CapeBrowserScreen<CatalogClient.Item> {
     }
 
     @Override
-    protected void openedOnline() {
-        if (catalog == SITE && minecraft.player == null) return;
+    protected boolean openedOnline() {
+        if (catalog == SITE && (minecraft.player == null || !ClientSettings.get().capeServiceEnabled())) return false;
         int request = ++wearingRequest;
         catalog.wearing(item -> {
             if (minecraft.screen != this || request != wearingRequest || offline()) return;
@@ -208,6 +235,7 @@ public final class BrowseScreen extends CapeBrowserScreen<CatalogClient.Item> {
             if (minecraft.screen == this && request == wearingRequest && !offline() && status().isBlank()
                     && !error.equals(SiteApi.message("signin"))) setStatus(error);
         });
+        return true;
     }
 
     @Override

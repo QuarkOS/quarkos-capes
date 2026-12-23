@@ -14,12 +14,13 @@ import java.util.Map;
 public final class ClientSettings {
     private static volatile ClientSettings current = new ClientSettings();
 
-    public boolean showOthers = true;
+    public boolean showOthers;
     public volatile boolean localOnly = true;
+    public volatile boolean enableCapeService;
     public volatile String baseUrl = CapeCalls.DEFAULT_SERVICE_URL;
     private static final java.util.Set<String> LEGACY_DEFAULTS = java.util.Set.of("http://127.0.0.1:8787", "http://localhost:8787");
     public boolean enableOptifine;
-    public boolean enableLabyMod;
+    public volatile boolean enableLabyMod;
     public boolean enableMinecraftCapesMod;
     public boolean enableCosmetica;
     public boolean enableElytraTexture = true;
@@ -35,8 +36,9 @@ public final class ClientSettings {
         if (Files.isRegularFile(file)) {
             try {
                 Map<String, Object> root = JsonValues.object(JsonValues.parse(Files.readString(file)));
-                settings.showOthers = bool(root, "showOthers", true);
+                settings.showOthers = bool(root, "showOthers", false);
                 settings.localOnly = bool(root, "localOnly", true);
+                settings.enableCapeService = bool(root, "enableCapeService", !settings.localOnly);
                 if (root.get("baseUrl") instanceof String url && dev.quarkos.capes.client.net.ServiceUrl.valid(url)) {
                     settings.baseUrl = url.trim();
                 }
@@ -73,6 +75,7 @@ public final class ClientSettings {
         Map<String, Object> root = new LinkedHashMap<>();
         root.put("showOthers", showOthers);
         root.put("localOnly", localOnly);
+        root.put("enableCapeService", enableCapeService);
         root.put("baseUrl", baseUrl);
         root.put("enableOptifine", enableOptifine);
         root.put("enableLabyMod", enableLabyMod);
@@ -88,6 +91,14 @@ public final class ClientSettings {
         root.put("straveMultiplier", cloth.straveMultiplier());
         root.put("equippedGalleryId", equippedGalleryId);
         return JsonValues.write(root);
+    }
+
+    public boolean capeServiceEnabled() {
+        return !localOnly && enableCapeService;
+    }
+
+    public boolean labyModEnabled() {
+        return !localOnly && enableLabyMod;
     }
 
     public boolean providerEnabled(String provider) {

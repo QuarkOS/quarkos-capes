@@ -80,9 +80,11 @@ class Review08Test {
         var settings = dev.quarkos.capes.client.local.ClientSettings.get();
         String previousUrl = settings.baseUrl;
         boolean previousLocal = settings.localOnly;
+        boolean previousService = settings.enableCapeService;
         int beforeSent = dev.quarkos.capes.client.net.CapeHttp.sent;
         try {
             settings.localOnly = false;
+            settings.enableCapeService = true;
             settings.baseUrl = "http://service.test";
             var unauth = assertThrows(dev.quarkos.capes.client.net.CatalogClient.Failure.class,
                     () -> dev.quarkos.capes.client.net.CapeHttp.siteExchange("GET", "http://service.test/v1/catalog", null, null, null));
@@ -94,6 +96,7 @@ class Review08Test {
         } finally {
             settings.baseUrl = previousUrl;
             settings.localOnly = previousLocal;
+            settings.enableCapeService = previousService;
         }
     }
 
