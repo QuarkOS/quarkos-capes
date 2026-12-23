@@ -154,6 +154,9 @@ public final class CapeBoard {
 
     public static void localOnly(boolean on) {
         settings().localOnly = on;
+        if (on) {
+            CapeHttp.cancelAll();
+        }
     }
 
     public static void elytra(boolean on) {

@@ -1,5 +1,6 @@
 package dev.quarkos.capes.client.net;
 
+import dev.quarkos.capes.client.local.ClientSettings;
 import dev.quarkos.capes.sim.ImageLimits;
 import dev.quarkos.capes.sim.JsonValues;
 
@@ -38,6 +39,11 @@ public final class ServiceResponse {
     /** A null reason means the response can be used, including recognized API errors. */
     public static OfflineReason classify(String method, String path, int status, String contentType,
                                          byte[] bytes, boolean image, boolean conditional) {
+        return classify(ClientSettings.get().baseUrl, method, path, status, contentType, bytes, image, conditional);
+    }
+
+    static OfflineReason classify(String base, String method, String path, int status, String contentType,
+                                  byte[] bytes, boolean image, boolean conditional) {
         boolean health = path.endsWith("/v1/health");
         if (status == 404) return health ? OfflineReason.WRONG_SERVICE : OfflineReason.NOT_FOUND;
         if (status == 429) return OfflineReason.RATE_LIMITED;
@@ -64,7 +70,7 @@ public final class ServiceResponse {
         if (!Long.valueOf(1).equals(doc.get("api"))) return unexpected;
         if (health) return status == 200 && Boolean.TRUE.equals(doc.get("ok")) ? null : unexpected;
         if (status >= 400) return doc.get("error") instanceof String ? null : unexpected;
-        return validFields(path, doc) ? null : unexpected;
+        return validFields(path, doc, base) ? null : unexpected;
     }
 
     static OfflineReason transportFailure(IOException error) {
@@ -75,7 +81,7 @@ public final class ServiceResponse {
     /** The catalog transport is injectable, so also check its payloads before caching them. */
     static void validateContract(String url, byte[] bytes) throws CatalogClient.Failure {
         try {
-            if (validFields(URI.create(url).getPath(), parse(bytes))) return;
+            if (validFields(URI.create(url).getPath(), parse(bytes), url)) return;
         } catch (RuntimeException invalid) { }
         throw new CatalogClient.Failure(0, "error");
     }
@@ -84,12 +90,12 @@ public final class ServiceResponse {
         return JsonValues.object(JsonValues.parse(new String(bytes, StandardCharsets.UTF_8)));
     }
 
-    private static boolean validFields(String path, Map<String, Object> doc) {
-        if (path.endsWith("/v1/catalog")) return doc.get("items") instanceof List<?> items && items.stream().allMatch(ServiceResponse::item);
-        if (path.contains("/v1/catalog/")) return item(doc) && CatalogClient.item(doc) != null;
-        if (path.endsWith("/v1/me/wearing")) return wearing(doc);
+    private static boolean validFields(String path, Map<String, Object> doc, String serviceBase) {
+        if (path.endsWith("/v1/catalog")) return doc.get("items") instanceof List<?> items && items.stream().allMatch(v -> item(v, serviceBase));
+        if (path.contains("/v1/catalog/")) return item(doc, serviceBase) && CatalogClient.item(doc) != null;
+        if (path.endsWith("/v1/me/wearing")) return wearing(doc, serviceBase);
         if (path.endsWith("/v1/players/wearing")) return doc.get("players") instanceof List<?> players
-                && players.stream().allMatch(row -> row instanceof Map<?, ?> player && uuid(player.get("uuid")) && wearing(player));
+                && players.stream().allMatch(row -> row instanceof Map<?, ?> player && uuid(player.get("uuid")) && wearing(player, serviceBase));
         if (path.endsWith("/v1/auth/challenge")) return nonBlank(doc.get("serverId"));
         if (path.endsWith("/v1/auth/complete")) return nonBlank(doc.get("token"));
         if (path.endsWith("/v1/link/claim")) return doc.get("linked") instanceof Boolean;
@@ -105,13 +111,18 @@ public final class ServiceResponse {
 
     private static boolean nonBlank(Object value) { return value instanceof String string && !string.isBlank(); }
 
-    private static boolean item(Object value) {
-        return value instanceof Map<?, ?> row && nonBlank(row.get("id")) && nonBlank(row.get("source"))
-                && nonBlank(row.get("textureUrl"));
+    static boolean item(Object value) {
+        return item(value, ClientSettings.get().baseUrl);
     }
 
-    private static boolean wearing(Map<?, ?> doc) {
-        return doc.containsKey("wearing") && (doc.get("wearing") == null || item(doc.get("wearing")));
+    static boolean item(Object value, String serviceBase) {
+        return value instanceof Map<?, ?> row && nonBlank(row.get("id")) && nonBlank(row.get("source"))
+                && row.get("textureUrl") instanceof String textureUrl
+                && OutboundGuard.validTextureUrl(textureUrl, serviceBase);
+    }
+
+    private static boolean wearing(Map<?, ?> doc, String serviceBase) {
+        return doc.containsKey("wearing") && (doc.get("wearing") == null || item(doc.get("wearing"), serviceBase));
     }
 
     private static boolean uuid(Object value) {
