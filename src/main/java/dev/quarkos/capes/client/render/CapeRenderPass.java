@@ -12,6 +12,24 @@ public final class CapeRenderPass {
         return gui || !cameraEntity || !firstPerson || shadow;
     }
 
+    public static boolean visible(
+            boolean invisible,
+            boolean spectator,
+            boolean sleeping,
+            boolean wings,
+            boolean local,
+            boolean localCapeEnabled,
+            boolean remoteCapeShown) {
+        if (invisible || spectator || sleeping || wings) {
+            return false;
+        }
+        return local ? localCapeEnabled : remoteCapeShown;
+    }
+
+    public static boolean chestArmorOffset(boolean chestPresent, boolean humanoidLayer) {
+        return chestPresent && humanoidLayer;
+    }
+
     public static boolean worldDraw(boolean gui, boolean shadow) { return !gui && !shadow; }
     public static boolean shadow() { return SHADOW.getAsBoolean(); }
 
