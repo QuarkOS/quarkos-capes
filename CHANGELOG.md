@@ -9,13 +9,8 @@
 - New About screen (wardrobe tab) with credits, license, LabyMod attribution and the not-affiliated notices.
 - Smoother 2D/3D cape motion (interpolated lift, cached animated mesh, smoother Wavy cloth). Wardrobe from the pause menu and the O key.
 - Offline mode is still the default: no network requests until you choose Go online.
+- All 15 release jars passed the production client smoke test with the bundled cloak rendered (see `docs/PROD-SMOKE.md`).
 - Source and issues: https://github.com/QuarkOS/quarkos-capes
-
-## 1.0.0 (internal pre-release notes)
-
-- Fabric and Forge for 1.20.1, 1.21.1, 1.21.4, 1.21.8, and 1.21.11. NeoForge for 1.21.1, 1.21.4, 1.21.8, and 1.21.11. The file list, store versions, and loaders are in `docs/RELEASE.md`.
-- Release jars (`scripts/release.sh`) omit the dev harness and the LabyMod try-on catalog. `verifyReleaseJar` rejects a localhost service URL unless `-PallowLocalService=true`.
-- Website catalog, wear/unwear, link-code claiming, and other-player wearing. The current matrix is in `docs/STATUS.md`.
 
 ## 0.1.0
 
