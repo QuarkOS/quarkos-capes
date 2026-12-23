@@ -46,6 +46,7 @@ public final class CapeHttp {
             2, 2, 0L, TimeUnit.MILLISECONDS, new java.util.concurrent.ArrayBlockingQueue<>(128), task -> {
         Thread thread = new Thread(task, "quarkos-capes-download"); thread.setDaemon(true); return thread;
     }, new java.util.concurrent.ThreadPoolExecutor.AbortPolicy());
+    private static volatile okhttp3.Interceptor testInterceptor;
     private static final OkHttpClient HTTP = new OkHttpClient.Builder()
             .connectTimeout(3, TimeUnit.SECONDS)
             .callTimeout(8, TimeUnit.SECONDS)
@@ -56,6 +57,10 @@ public final class CapeHttp {
             // HTTP/1.1 only: an HTTP/2 connection to the HTTPS service keeps a non-daemon OkHttp writer thread
             // alive, which trips the client shutdown watchdog on quit (seen on 26.3 against api.emilioschwaiger.com).
             .protocols(List.of(okhttp3.Protocol.HTTP_1_1))
+            .addInterceptor(chain -> {
+                okhttp3.Interceptor hook = testInterceptor;
+                return hook != null ? hook.intercept(chain) : chain.proceed(chain.request());
+            })
             .build();
     private static final OkHttpClient PRIVATE_HTTP = HTTP.newBuilder().followRedirects(false).followSslRedirects(false).build();
     private static final org.slf4j.Logger LOGGER = org.slf4j.LoggerFactory.getLogger("quarkos_capes");
@@ -69,9 +74,9 @@ public final class CapeHttp {
     /** Why the last login stopped. No token and no response body. */
     public static String authNote = "";
 
-    /** Production login never treats dev auth as on, including when a harness flag is present. */
-    public static boolean productionDevAuth() {
-        return false;
+    /** Test-only hook to intercept outbound HTTP attempts without altering production client behavior. */
+    static void setTestInterceptor(okhttp3.Interceptor interceptor) {
+        testInterceptor = interceptor;
     }
 
     /** A Mojang access token. A blank, placeholder, or dev bearer cannot start hasJoined. */
@@ -535,7 +540,7 @@ public final class CapeHttp {
                 ? SiteApi.message("unreachable") : message(fallback);
     }
 
-    private static boolean login(String name, UUID uuid, String token) throws Exception {
+    static boolean login(String name, UUID uuid, String token) throws Exception {
         authNote = message("publish_signin");
         String base = ClientSettings.get().baseUrl;
         if (ClientSettings.get().localOnly) {

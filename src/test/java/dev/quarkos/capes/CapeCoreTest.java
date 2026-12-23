@@ -284,7 +284,6 @@ class CapeCoreTest {
 
     @Test
     void productionPathDoesNotSendADevToken() {
-        assertFalse(CapeHttp.productionDevAuth());
         assertFalse(CapeHttp.mojangSession(null));
         assertFalse(CapeHttp.mojangSession(""));
         assertFalse(CapeHttp.mojangSession("0"));
