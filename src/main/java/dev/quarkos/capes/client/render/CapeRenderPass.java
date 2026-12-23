@@ -8,6 +8,15 @@ public final class CapeRenderPass {
     private static final BooleanSupplier SHADOW = shadowProbe();
     private CapeRenderPass() { }
 
+    public static void inGui(Runnable render) {
+        guiDepth++;
+        try {
+            render.run();
+        } finally {
+            guiDepth--;
+        }
+    }
+
     public static boolean allowed(boolean gui, boolean cameraEntity, boolean firstPerson, boolean shadow) {
         return gui || !cameraEntity || !firstPerson || shadow;
     }
