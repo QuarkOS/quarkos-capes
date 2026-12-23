@@ -14,6 +14,10 @@ public record CapeLift(float earlier, float previous, float current) {
     }
 
     public float at(float partial) {
+        return at(earlier, previous, current, partial);
+    }
+
+    public static float at(float earlier, float previous, float current, float partial) {
         float t = Math.clamp(partial, 0f, 1f);
         float remaining = 1f - t;
         // A quadratic B-spline. Both the midpoint angle and slope match at the next tick.

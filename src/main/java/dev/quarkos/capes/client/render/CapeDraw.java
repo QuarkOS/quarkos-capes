@@ -184,7 +184,7 @@ public final class CapeDraw {
     /** Vanilla adds half of capeLean to the resting pitch. */
     public static float rigidLean(PlayerFacts.Fact fact, float vanillaLean, boolean flying, float partial) {
         if (fact == null || flying) return vanillaLean;
-        float lift = smoothing ? fact.capeLift().at(partial) : CapeLift.target(fact.x() - fact.px(), fact.z() - fact.pz());
+        float lift = smoothing ? fact.capeLiftAt(partial) : CapeLift.target(fact.x() - fact.px(), fact.z() - fact.pz());
         return 2f * (lift - WaveCloth.REST_ANGLE_DEGREES);
     }
 
@@ -230,28 +230,34 @@ public final class CapeDraw {
         }
         if (choice.kind() == CapeBook.Kind.CLOTH) {
             WaveCloth.Settings settings = ClientSettings.get().cloth;
-            if (!preview) {
-                rememberGravity(pose, id);
-                ClothSim.markDrawn(id);
-            }
             WaveCloth.State state;
-            WaveCloth.ClassicPose classic = null;
+            boolean classicImmediate = false;
             if (preview) {
                 state = PREVIEW_CLOTH.get();
                 PreviewCloth.pose(state, settings, WaveCloth.Motion.idle(System.nanoTime() / 1_000_000L));
             } else {
-                state = ClothSim.state(id);
-                if (!smoothing && settings.movement() == WaveCloth.Movement.CLASSIC) {
-                    PlayerFacts.Fact fact = PlayerFacts.byUuid(id);
-                    WaveCloth.Motion motion = fact == null ? WaveCloth.Motion.still() : ClothSim.motion(fact);
-                    classic = WaveCloth.classic(settings, motion, state);
+                boolean updateGravity = false;
+                float gx = 0f, gy = -1f, gz = 0f;
+                if (settings.computeGravityVector() && id != null) {
+                    Matrix4f matrix = pose.pose();
+                    // Project world down onto the model axes. The sim uses negative Y for down.
+                    float x = -matrix.m01(), y = matrix.m11(), z = -matrix.m21();
+                    float length = (float) Math.sqrt(x * x + y * y + z * z);
+                    if (length > 0f) {
+                        gx = x / length;
+                        gy = y / length;
+                        gz = z / length;
+                        updateGravity = true;
+                    }
                 }
+                classicImmediate = !smoothing && settings.movement() == WaveCloth.Movement.CLASSIC;
+                state = ClothSim.prepareDraw(id, updateGravity, gx, gy, gz, classicImmediate, settings);
             }
             return CapeGeometry.cloth(
                     state,
                     settings,
-                    classic == null ? null : classic.pitch(),
-                    classic == null ? null : classic.roll(),
+                    classicImmediate ? state.pitch() : null,
+                    classicImmediate ? state.roll() : null,
                     frame,
                     choice.frames(),
                     choice.vertical(),
@@ -313,16 +319,5 @@ public final class CapeDraw {
             return CapeBook.none();
         }
         return CapeBook.other(id, vanillaCape, true);
-    }
-
-    private static void rememberGravity(PoseStack.Pose pose, UUID id) {
-        if (!ClientSettings.get().cloth.computeGravityVector() || id == null) {
-            return;
-        }
-        Matrix4f matrix = pose.pose();
-        // Project world down onto the model axes. The sim uses negative Y for down.
-        float x = -matrix.m01(), y = matrix.m11(), z = -matrix.m21();
-        float length = (float) Math.sqrt(x * x + y * y + z * z);
-        if (length > 0f) ClothSim.gravity(id, x / length, y / length, z / length);
     }
 }

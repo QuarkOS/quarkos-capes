@@ -44,6 +44,7 @@ public final class CapeBook {
     private static final Choice NONE = new Choice(Kind.NONE, null, false, 1, 64, 32, STILL, false, null);
     private static final Map<UUID, String> TEXTURE_KEYS = new ConcurrentHashMap<>();
     public static final ElytraSkinCache ELYTRA_SKINS = new ElytraSkinCache();
+    public static final ElytraSkinCache CAPE_SKINS = new ElytraSkinCache();
     public static boolean preview;
     /** Actual GUI render scope; the draft flag also stays set while the world renders. */
     public static boolean renderingPreview;
@@ -174,7 +175,6 @@ public final class CapeBook {
             return null;
         }
         if (local) {
-            CapeDraw.syncLocal();
             CapeTextures.Image image = CapeTextures.get("local");
             return image != null && image.elytra() ? image.id() : null;
         }
@@ -236,8 +236,14 @@ public final class CapeBook {
 
     public static Choice none() { return NONE; }
 
+    public static void invalidateTexture(Identifier id) {
+        ELYTRA_SKINS.invalidateTexture(id);
+        CAPE_SKINS.invalidateTexture(id);
+    }
+
     public static void forget(UUID id) {
         ELYTRA_SKINS.forget(id);
+        CAPE_SKINS.forget(id);
         DRAWN.remove(id);
         PREVIEW_DRAWN.remove(id);
         PREVIEW_FRAME.remove(id);
@@ -258,6 +264,7 @@ public final class CapeBook {
 
     public static void clearPlayers() {
         ELYTRA_SKINS.clear();
+        CAPE_SKINS.clear();
         for (UUID id : TEXTURE_KEYS.keySet()) forget(id);
         for (UUID id : PROVIDER.keySet()) forget(id);
         REMOTE.clear();

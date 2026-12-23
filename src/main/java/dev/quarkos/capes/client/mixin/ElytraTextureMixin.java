@@ -24,10 +24,8 @@ public class ElytraTextureMixin {
     private void quarkosCapes(Avatar avatar, AvatarRenderState state, float partial, CallbackInfo ci) {
         boolean local = Minecraft.getInstance().player == avatar;
         Identifier id = CapeBook.elytraFor(avatar.getUUID(), local);
-        if (id == null || state.skin == null) {
-            return;
-        }
-        state.skin = new PlayerSkin(state.skin.body(), state.skin.cape(), new ClientAsset.ResourceTexture(id, id), state.skin.model(), state.skin.secure());
+        state.skin = CapeBook.ELYTRA_SKINS.get(avatar.getUUID(), state.skin, id,
+                (base, texture) -> new PlayerSkin(base.body(), base.cape(), new ClientAsset.ResourceTexture(texture, texture), base.model(), base.secure()));
     }
 }
 //?}

@@ -721,6 +721,14 @@ if (forgeNode == null) {
         }
     }
 
+    configurations.configureEach {
+        resolutionStrategy.eachDependency {
+            if (requested.group == "org.apache.logging.log4j" && requested.version == "2.11.+") {
+                useVersion("2.11.2")
+            }
+        }
+    }
+
     dependencies {
         add("implementation", forgeMinecraft.dependency("net.minecraftforge:forge:${node.forgeCoordinate}"))
         add("annotationProcessor", "org.spongepowered:mixin:0.8.7:processor")

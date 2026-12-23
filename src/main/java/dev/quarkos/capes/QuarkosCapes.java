@@ -68,6 +68,9 @@ public final class QuarkosCapes implements ClientModInitializer {
         }
         CapeScreens.tick(client.screen);
         CapeDraw.tickTryOn(client);
+        if (client.player != null) {
+            CapeDraw.syncLocal();
+        }
         LocalFiles.autosave(CapeScreens.isSettings(client.screen));
         if (!CapeScreens.isSettings(client.screen)) {
             CapeBook.preview = false;

@@ -11,6 +11,7 @@ import java.util.concurrent.ConcurrentHashMap;
 public final class ClothSim {
     private static final class Slot {
         final WaveCloth.State state = new WaveCloth.State();
+        final WaveCloth.MutableMotion motion = new WaveCloth.MutableMotion();
         WaveCloth.Movement movement = WaveCloth.Movement.SIMULATION_V2;
         int lastDraw;
         int entityId = -1;
@@ -47,16 +48,37 @@ public final class ClothSim {
             }
             if (slot.playerTick == fact.tickAge() && slot.movement == settings.movement()) continue;
             slot.playerTick = fact.tickAge();
-            WaveCloth.Motion motion = motion(fact, slot);
+            fillMotion(fact, slot);
             if (slot.movement != settings.movement()) {
                 slot.movement = settings.movement();
-                WaveCloth.run(slot.state, settings, motion, 5);
+                WaveCloth.run(slot.state, settings, slot.motion, 5);
             }
-            WaveCloth.step(slot.state, settings, motion);
+            WaveCloth.step(slot.state, settings, slot.motion);
         }
     }
 
     public static void clear() { SLOTS.clear(); }
+
+    public static WaveCloth.State prepareDraw(UUID id, boolean updateGravity, float gravX, float gravY, float gravZ,
+                                              boolean classicImmediate, WaveCloth.Settings settings) {
+        Slot slot = slot(id);
+        if (updateGravity) {
+            slot.gravX = gravX;
+            slot.gravY = gravY;
+            slot.gravZ = gravZ;
+        }
+        slot.lastDraw = tick;
+        if (classicImmediate) {
+            PlayerFacts.Fact fact = PlayerFacts.byUuid(id);
+            if (fact == null) {
+                slot.motion.setStill();
+            } else {
+                fillMotion(fact, slot);
+            }
+            WaveCloth.classic(settings, slot.motion, slot.state);
+        }
+        return slot.state;
+    }
 
     public static WaveCloth.State state(UUID id) {
         return slot(id).state;
@@ -75,6 +97,21 @@ public final class ClothSim {
 
     public static WaveCloth.Motion motion(PlayerFacts.Fact fact) {
         return motion(fact, slot(fact.id()));
+    }
+
+    private static void fillMotion(PlayerFacts.Fact fact, Slot slot) {
+        slot.motion.setPlayerMotion(
+                fact.x() - fact.px(), fact.y() - fact.py(), fact.z() - fact.pz(), fact.bodyYaw(), fact.turn(),
+                fact.underwater(),
+                fact.swimming(),
+                fact.xRot(),
+                fact.sneaking(),
+                fact.sneakStarted(),
+                fact.tickAge() * 50L,
+                slot.gravX,
+                slot.gravY,
+                slot.gravZ
+        );
     }
 
     private static WaveCloth.Motion motion(PlayerFacts.Fact fact, Slot slot) {

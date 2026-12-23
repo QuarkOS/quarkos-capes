@@ -86,6 +86,56 @@ public final class WaveCloth {
         }
     }
 
+    public static final class MutableMotion {
+        public float forward;
+        public float vertical;
+        public float lateral;
+        public boolean underwater;
+        public boolean swimming;
+        public float swimPitchDeg;
+        public boolean sneaking;
+        public boolean sneakStarted;
+        public long timeMs;
+        public float gravX;
+        public float gravY = -1f;
+        public float gravZ;
+
+        public void setPlayerMotion(double dx, double dy, double dz, float yaw, float turn, boolean underwater,
+                                    boolean swimming, float pitch, boolean sneaking, boolean sneakStarted,
+                                    long timeMs, float gravX, float gravY, float gravZ) {
+            if (!Double.isFinite(dx) || !Double.isFinite(dy) || !Double.isFinite(dz)
+                    || dx * dx + dy * dy + dz * dz > 16.0) dx = dy = dz = 0;
+            double radians = Math.toRadians(yaw);
+            this.forward = (float) (-dx * Math.sin(radians) + dz * Math.cos(radians));
+            this.vertical = (float) dy;
+            this.lateral = (float) (dx * Math.cos(radians) + dz * Math.sin(radians)) - clamp(turn, -45f, 45f) * 0.04f;
+            this.underwater = underwater;
+            this.swimming = swimming;
+            this.swimPitchDeg = pitch;
+            this.sneaking = sneaking;
+            this.sneakStarted = sneakStarted;
+            this.timeMs = timeMs;
+            this.gravX = gravX;
+            this.gravY = gravY;
+            this.gravZ = gravZ;
+        }
+
+        public void setStill() {
+            this.forward = 0f;
+            this.vertical = 0f;
+            this.lateral = 0f;
+            this.underwater = false;
+            this.swimming = false;
+            this.swimPitchDeg = 0f;
+            this.sneaking = false;
+            this.sneakStarted = false;
+            this.timeMs = 0L;
+            this.gravX = 0f;
+            this.gravY = -1f;
+            this.gravZ = 0f;
+        }
+    }
+
     /** Converts tick displacement into player space; teleports do not inject motion. */
     public static Motion playerMotion(double dx, double dy, double dz, float yaw, boolean underwater,
                                       boolean swimming, float pitch, boolean sneaking, boolean sneakStarted,
@@ -148,6 +198,13 @@ public final class WaveCloth {
             System.arraycopy(pz, 0, copy.pz, 0, SEGMENTS);
             return copy;
         }
+        public float[] pitch() {
+            return pitch;
+        }
+
+        public float[] roll() {
+            return roll;
+        }
     }
 
     private WaveCloth() {
@@ -165,10 +222,25 @@ public final class WaveCloth {
         return new ClassicPose(state.pitch, state.roll);
     }
 
+    public static void classic(Settings settings, MutableMotion motion, State state) {
+        shape(settings.clamped(), motion, state.pitch, state.roll);
+    }
+
     /** Advances a chain. Classic follows the target directly each tick. */
     public static void step(State state, Settings settings, Motion motion) {
         Settings tuned = settings.clamped();
         shape(tuned, motion, state.pitch, state.roll);
+        stepFollow(state, tuned);
+    }
+
+    /** Advances a chain using a reusable motion buffer without allocating. */
+    public static void step(State state, Settings settings, MutableMotion motion) {
+        Settings tuned = settings.clamped();
+        shape(tuned, motion, state.pitch, state.roll);
+        stepFollow(state, tuned);
+    }
+
+    private static void stepFollow(State state, Settings tuned) {
         float follow = switch (tuned.movement) {
             case CLASSIC -> 1f;
             case DUNGEONS -> 0.55f;
@@ -208,26 +280,38 @@ public final class WaveCloth {
 
     /** Fills the angle of each link, measured back and sideways from a straight hang. */
     private static void shape(Settings tuned, Motion motion, float[] pitch, float[] roll) {
-        float speed = Math.abs(motion.forward);
-        float lift = REST_ANGLE_DEGREES + (targetAngleDegrees(speed) - REST_ANGLE_DEGREES) / weight(tuned, motion);
-        lift += clamp(motion.vertical * (tuned.heightMultiplier / 6f) * 16f, -18f, 12f);
-        if (motion.sneakStarted) {
+        shape(tuned, motion.forward, motion.vertical, motion.lateral, motion.underwater, motion.swimming,
+                motion.sneakStarted, motion.timeMs, motion.gravX, motion.gravZ, pitch, roll);
+    }
+
+    private static void shape(Settings tuned, MutableMotion motion, float[] pitch, float[] roll) {
+        shape(tuned, motion.forward, motion.vertical, motion.lateral, motion.underwater, motion.swimming,
+                motion.sneakStarted, motion.timeMs, motion.gravX, motion.gravZ, pitch, roll);
+    }
+
+    private static void shape(Settings tuned, float forward, float vertical, float lateral, boolean underwater,
+                              boolean swimming, boolean sneakStarted, long timeMs, float gravX, float gravZ,
+                              float[] pitch, float[] roll) {
+        float speed = Math.abs(forward);
+        float lift = REST_ANGLE_DEGREES + (targetAngleDegrees(speed) - REST_ANGLE_DEGREES) / weight(tuned, underwater);
+        lift += clamp(vertical * (tuned.heightMultiplier / 6f) * 16f, -18f, 12f);
+        if (sneakStarted) {
             lift += 8f;
         }
-        if (motion.swimming) {
+        if (swimming) {
             lift *= 0.55f;
         }
         boolean sway = tuned.movement != Movement.SIMULATION;
-        float side = sway ? motion.lateral * tuned.straveMultiplier * 25f : 0f;
+        float side = sway ? lateral * tuned.straveMultiplier * 25f : 0f;
         if (tuned.computeGravityVector) {
-            side += motion.gravX * 8f;
-            lift += motion.gravZ * 8f;
+            side += gravX * 8f;
+            lift += gravZ * 8f;
         }
         lift = clamp(lift, 0f, MAX_ANGLE_DEGREES);
         float motionRipple = 23f * clamp(speed / SPRINT_SPEED, 0f, 1f);
         float idleRipple = tuned.wind == Wind.WAVES ? 5.6f : 2.2f;
         float idleSway = sway ? (tuned.wind == Wind.WAVES ? 2f : 0.8f) : 0f;
-        double time = motion.timeMs * (motion.underwater ? 0.4 : 1.0);
+        double time = timeMs * (underwater ? 0.4 : 1.0);
         double breathingPhase = time * 0.0038;
         double motionPhase = time * 0.008;
         for (int i = 1; i < SEGMENTS; i++) {
@@ -262,11 +346,17 @@ public final class WaveCloth {
         return (float) Math.toDegrees(Math.acos(MIN_DOWN / Math.cos(Math.toRadians(rollDegrees))));
     }
 
-    private static float weight(Settings settings, Motion motion) {
-        return 0.65f + 0.35f * settings.gravity / (motion.underwater ? 250f : 25f);
+    private static float weight(Settings settings, boolean underwater) {
+        return 0.65f + 0.35f * settings.gravity / (underwater ? 250f : 25f);
     }
 
     public static void run(State state, Settings settings, Motion motion, int ticks) {
+        for (int i = 0; i < ticks; i++) {
+            step(state, settings, motion);
+        }
+    }
+
+    public static void run(State state, Settings settings, MutableMotion motion, int ticks) {
         for (int i = 0; i < ticks; i++) {
             step(state, settings, motion);
         }
