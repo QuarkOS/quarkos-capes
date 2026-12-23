@@ -105,21 +105,6 @@ if (neoNode == null) {
 
     val neoForge = extensions.getByType(net.neoforged.moddevgradle.dsl.NeoForgeExtension::class.java)
     neoForge.version = node.neoVersion
-    // ModDevGradle recompiles Minecraft with the access transformer applied. Widening
-    // Screen.addRenderableWidget leaves CreateWorldScreen's override protected on 1.21.1,
-    // and javac then rejects the override. The runtime transformer does not have that check,
-    // so the shipped cfg stays as it is and only this dev copy widens the override.
-    val devAccessTransformer = layout.buildDirectory.file("generated/accesstransformer.cfg")
-    val devAtFile = devAccessTransformer.get().asFile
-    devAtFile.parentFile.mkdirs()
-    val shippedAt = rootProject.file("src/main/resources/META-INF/accesstransformer.cfg").readText().trimEnd() + "\n"
-    val createWorldWidget = if (minecraftVersion == "1.21.1") {
-        "public net.minecraft.client.gui.screens.worldselection.CreateWorldScreen addRenderableWidget(Lnet/minecraft/client/gui/components/events/GuiEventListener;)Lnet/minecraft/client/gui/components/events/GuiEventListener;\n"
-    } else {
-        ""
-    }
-    devAtFile.writeText(shippedAt + createWorldWidget)
-    neoForge.setAccessTransformers(devAtFile)
 
     val sourceSets = extensions.getByType(org.gradle.api.tasks.SourceSetContainer::class.java)
     val mainSource = sourceSets.named("main")
@@ -258,7 +243,6 @@ side = "CLIENT"
         }
         exclude("fabric.mod.json")
         exclude("META-INF/mods.toml")
-        exclude("**/*.accesswidener")
         from(neoPack)
         from(rootProject.file("LICENSE")) {
             rename { "LICENSE_quarkos_capes" }

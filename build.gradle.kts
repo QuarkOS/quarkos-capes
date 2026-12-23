@@ -15,7 +15,6 @@ val releaseBuild = providers.gradleProperty("release").orNull == "true" ||
 
 val unobfuscated = loomx.isUnobfuscated
 val requiredJava = if (sc.current.parsed >= "26.1") JavaVersion.VERSION_25 else JavaVersion.VERSION_21
-val accessWidener = if (unobfuscated) "accesswidener/26.3/quarkos_capes.accesswidener" else "quarkos_capes.accesswidener"
 
 fun quarkosUrl(name: String): String {
     val value = providers.gradleProperty("quarkos.$name").orNull?.trim().orEmpty()
@@ -125,7 +124,6 @@ configurations.configureEach {
 
 loom {
     fabricModJsonPath = rootProject.file("src/main/resources/fabric.mod.json")
-    accessWidenerPath = rootProject.file("src/main/resources/$accessWidener")
 
     runConfigs.all {
         preferGradleTask = true
@@ -161,7 +159,6 @@ tasks {
             register("version", "${sc.properties.get<String>("mod.version")}+$minecraftVersion")
             register("minecraft", sc.properties["mod.mc_compat"])
             register("java", ">=${requiredJava.majorVersion}")
-            register("accessWidener", accessWidener)
             register("fabric_api", sc.properties["deps.fabric_api"])
             register("cloth", sc.properties["deps.cloth"])
             register("modmenu", sc.properties["deps.modmenu"])
@@ -172,13 +169,6 @@ tasks {
 
         exclude("META-INF/mods.toml")
         exclude("META-INF/neoforge.mods.toml")
-        exclude("META-INF/accesstransformer.cfg")
-        eachFile {
-            val path = relativePath.pathString
-            if (path.endsWith("/quarkos_capes.accesswidener") || path == "quarkos_capes.accesswidener") {
-                if (path != accessWidener) exclude()
-            }
-        }
         filesMatching("fabric.mod.json") {
             expand(props)
         }
