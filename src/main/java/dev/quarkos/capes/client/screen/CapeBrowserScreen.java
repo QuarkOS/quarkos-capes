@@ -2,12 +2,15 @@ package dev.quarkos.capes.client.screen;
 
 import dev.quarkos.capes.client.local.ClientSettings;
 import dev.quarkos.capes.client.local.OwnerCape;
+import dev.quarkos.capes.client.net.CapeCalls;
 import dev.quarkos.capes.client.net.CapeHttp;
 import dev.quarkos.capes.client.net.ServiceResponse;
+import dev.quarkos.capes.client.net.ServiceUrl;
 import dev.quarkos.capes.client.render.CapeTextures;
 import dev.quarkos.capes.client.screen.ui.CapeGridLayout;
 import dev.quarkos.capes.client.screen.ui.CapeGridLayout.Rect;
 import dev.quarkos.capes.client.screen.ui.CapeSelection;
+import dev.quarkos.capes.client.screen.ui.CapeText;
 import dev.quarkos.capes.client.screen.ui.CapeTheme;
 import dev.quarkos.capes.client.screen.ui.CapeTheme.Face;
 import dev.quarkos.capes.client.screen.ui.CapeUiScreen;
@@ -32,6 +35,7 @@ abstract class CapeBrowserScreen<T> extends CapeUiScreen {
     protected record Results<T>(List<T> items, String next, String status, Integer total) { }
     protected record Filter(Component label, Runnable cycle) { }
     protected record Action(Component label, Face face, boolean enabled, Runnable press) { }
+    record OfflineLayout(int topY, List<String> lines, int buttonY) { }
     private record PageStart(String cursor, int offset) { }
 
     private final Screen parent;
@@ -51,6 +55,7 @@ abstract class CapeBrowserScreen<T> extends CapeUiScreen {
     private String input = "", query = "", cursor = "", next;
     private String status = "";
     private List<T> items = List.of();
+    private List<String> emptyLines = List.of();
     private T selected;
     private OwnerCape draft;
     private boolean loading, loadingCape;
@@ -79,6 +84,40 @@ abstract class CapeBrowserScreen<T> extends CapeUiScreen {
     protected final boolean offline() { return localOnly() || serviceIssue() != null; }
     protected Action headerAction() { return null; }
     protected Component creditNotice(T item) { return null; }
+    protected Component offlineHelp() {
+        return Component.translatable("text.quarkos_capes.site.offline_help", activeServiceHost(ClientSettings.get().baseUrl));
+    }
+
+    static String activeServiceHost(String baseUrl) {
+        String host = ServiceUrl.host(baseUrl);
+        if (!host.isEmpty()) return host;
+        String fallback = ServiceUrl.host(CapeCalls.DEFAULT_SERVICE_URL);
+        return fallback.isEmpty() ? "api.emilioschwaiger.com" : fallback;
+    }
+
+    static OfflineLayout layoutOffline(Rect body, List<String> wrappedLines, int buttonHeight) {
+        int lineStep = 11;
+        int headingStep = 12;
+        int availForDetail = body.height() - 8 - headingStep - 6 - buttonHeight;
+        int maxLines = Math.max(0, availForDetail / lineStep);
+        List<String> visible;
+        if (maxLines == 0 || wrappedLines.isEmpty()) {
+            visible = List.of();
+        } else if (wrappedLines.size() <= maxLines) {
+            visible = List.copyOf(wrappedLines);
+        } else {
+            var trimmed = new java.util.ArrayList<>(wrappedLines.subList(0, maxLines));
+            String last = trimmed.get(maxLines - 1).stripTrailing();
+            if (!last.endsWith("…")) trimmed.set(maxLines - 1, last + "…");
+            visible = List.copyOf(trimmed);
+        }
+        int buttonOffset = headingStep + (visible.isEmpty() ? 4 : visible.size() * lineStep + 6);
+        int contentHeight = buttonOffset + buttonHeight;
+        int topY = Math.max(body.y() + 4, body.centerY() - contentHeight / 2);
+        int buttonY = Math.max(body.y() + 3, Math.min(body.bottom() - buttonHeight - 4, topY + buttonOffset));
+        return new OfflineLayout(topY, visible, buttonY);
+    }
+
     protected void openedOnline() { }
     protected String namespace() { return "gallery"; }
     public final List<T> items() { return items; }
@@ -170,6 +209,7 @@ abstract class CapeBrowserScreen<T> extends CapeUiScreen {
             statusLine = new Rect(0, 0, 0, 0);
             search = null;
             emptyY = body.centerY() - 28;
+            emptyLines = List.of();
             emptyAction("site.retry_action", wrongService() ? 39 : 28, this::retryService);
             return;
         }
@@ -247,14 +287,26 @@ abstract class CapeBrowserScreen<T> extends CapeUiScreen {
             addActions(actions, new Rect(frame.right() - compactActionWidth, footerY, compactActionWidth, CapeTheme.CONTROL));
         }
 
-        emptyY = body.centerY() - (offline ? 24 : 4);
-        if (offline) emptyAction("site.go_online", 28, this::goOnline);
+        if (offline) {
+            List<String> wrapped = CapeText.wrap(offlineHelp().getString(), Math.max(1, body.width() - 16), font::width);
+            OfflineLayout layout = layoutOffline(body, wrapped, CapeTheme.CONTROL);
+            emptyY = layout.topY();
+            emptyLines = layout.lines();
+            emptyActionAt("site.go_online", layout.buttonY(), this::goOnline);
+        } else {
+            emptyY = body.centerY() - 4;
+            emptyLines = List.of();
+        }
     }
 
     private void emptyAction(String label, int offset, Runnable action) {
-        int w = Math.min(112, body.width() - 16);
         int y = Math.min(body.bottom() - CapeTheme.CONTROL - 4, emptyY + offset);
-        button(text(label), new Rect(body.centerX() - w / 2, Math.max(body.y() + 3, y), w, CapeTheme.CONTROL),
+        emptyActionAt(label, Math.max(body.y() + 3, y), action);
+    }
+
+    private void emptyActionAt(String label, int y, Runnable action) {
+        int w = Math.min(112, body.width() - 16);
+        button(text(label), new Rect(body.centerX() - w / 2, y, w, CapeTheme.CONTROL),
                 Face.PRIMARY, action);
     }
 
@@ -464,11 +516,15 @@ abstract class CapeBrowserScreen<T> extends CapeUiScreen {
         boolean offline = displayedIssue != null || localOnly();
         int y = offline ? Math.max(body.y() + 3, emptyY) : emptyY;
         CapeTheme.centered(graphics, font, emptyHeading(), body.centerX(), y, body.width() - 12, CapeTheme.TEXT);
-        if (offline && body.height() >= 63) {
-            Component detail = displayedIssue == null ? text("site.offline_help") : Component.literal(displayedIssue.url());
-            CapeTheme.centered(graphics, font, detail, body.centerX(), y + 12, body.width() - 12, CapeTheme.MUTED);
+        if (displayedIssue != null && body.height() >= 63) {
+            CapeTheme.centered(graphics, font, Component.literal(displayedIssue.url()), body.centerX(), y + 12, body.width() - 12, CapeTheme.MUTED);
             if (wrongService()) {
                 CapeTheme.centered(graphics, font, text("site.wrong_service"), body.centerX(), y + 23, body.width() - 12, CapeTheme.MUTED);
+            }
+        } else if (displayedIssue == null && localOnly()) {
+            for (int i = 0; i < emptyLines.size(); i++) {
+                CapeTheme.centered(graphics, font, Component.literal(emptyLines.get(i)),
+                        body.centerX(), y + 12 + i * 11, body.width() - 12, CapeTheme.MUTED);
             }
         }
     }

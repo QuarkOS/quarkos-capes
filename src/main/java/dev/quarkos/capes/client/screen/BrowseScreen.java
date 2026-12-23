@@ -42,7 +42,7 @@ public final class BrowseScreen extends CapeBrowserScreen<CatalogClient.Item> {
             if (LabyGallery.SOURCE.equals(item.source())) LabyGallery.image(item, ready, error);
             else SiteApi.image(item, ready, error);
         }
-        @Override public void wearing(Consumer<CatalogClient.Item> ready, Consumer<String> error) { SiteApi.wearing(ready, error); }
+        @Override public void wearing(Consumer<CatalogClient.Item> ready, Consumer<String> error) { SiteApi.wearingIfAuthenticated(ready, error); }
         @Override public void wear(CatalogClient.Item item, Consumer<CatalogClient.Item> ready, Consumer<String> error) { SiteApi.wear(item, ready, error); }
         @Override public void unwear(Consumer<String> ready, Consumer<String> error) { SiteApi.unwear(ready, error); }
     };
@@ -103,8 +103,26 @@ public final class BrowseScreen extends CapeBrowserScreen<CatalogClient.Item> {
         }, this::finishWrite);
     }
 
+    static boolean canUnwear(boolean offline, boolean writing, boolean hasWearing, String equippedGalleryId,
+                             String activeSource, boolean inWorld) {
+        if (offline || writing) return false;
+        return hasWearing
+                || equippedGalleryId != null
+                || (!LabyGallery.SOURCE.equals(activeSource) && inWorld);
+    }
+
+    static boolean shouldLookupWearing(boolean siteCatalog, String activeSource, boolean inWorld, boolean hasCachedBearer) {
+        if (!siteCatalog) return true;
+        return !LabyGallery.SOURCE.equals(activeSource) && inWorld && hasCachedBearer;
+    }
+
+    private boolean canUnwear() {
+        return canUnwear(offline(), writing, wearing != null, ClientSettings.get().equippedGalleryId,
+                SOURCES.get(source), minecraft != null && minecraft.player != null);
+    }
+
     public void unwear() {
-        if (offline() || wearing == null || writing) return;
+        if (!canUnwear()) return;
         startWrite();
         catalog.unwear(message -> {
             wearing = null;
@@ -172,7 +190,7 @@ public final class BrowseScreen extends CapeBrowserScreen<CatalogClient.Item> {
     protected List<Action> actions() {
         CatalogClient.Item item = selected();
         boolean ready = item != null && previewReady() && !writing;
-        var unwear = new Action(text("unwear"), Face.BUTTON, wearing != null && !writing, this::unwear);
+        var unwear = new Action(text("unwear"), Face.BUTTON, canUnwear(), this::unwear);
         if (item != null && LabyGallery.SOURCE.equals(item.source())) {
             // Local try-on only; Wear would publish the texture to the cape service.
             var tryOn = new Action(text("try_on"), Face.PRIMARY, ready && minecraft.player != null, this::tryOnSelected);
@@ -198,7 +216,11 @@ public final class BrowseScreen extends CapeBrowserScreen<CatalogClient.Item> {
 
     @Override
     protected void openedOnline() {
-        if (catalog == SITE && minecraft.player == null) return;
+        boolean site = catalog == SITE;
+        if (!shouldLookupWearing(site, SOURCES.get(source), minecraft != null && minecraft.player != null,
+                site && CapeHttp.hasCachedBearer())) {
+            return;
+        }
         int request = ++wearingRequest;
         catalog.wearing(item -> {
             if (minecraft.screen != this || request != wearingRequest || offline()) return;

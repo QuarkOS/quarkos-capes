@@ -192,7 +192,7 @@
   "text.quarkos_capes.site.browse_title": "Browse capes",
   "text.quarkos_capes.site.go_online": "Go online",
   "text.quarkos_capes.site.offline_title": "You’re offline",
-  "text.quarkos_capes.site.offline_help": "Go online to discover capes.",
+  "text.quarkos_capes.site.offline_help": "Contacts laby.net, texture.laby.net, and %s.\nsessionserver.mojang.com is contacted only on Wear, Unwear, Link, or Publish.",
   "text.quarkos_capes.site.unreachable": "Cape service not reachable",
   "text.quarkos_capes.site.wrong_service": "A different server may be listening at this URL.",
   "text.quarkos_capes.site.select_preview": "Select a cape to preview it",

@@ -69,6 +69,13 @@ public final class SiteApi {
     public static void wearing(Consumer<CatalogClient.Item> ok, Consumer<String> fail) {
         work(() -> CatalogClient.wearing(me("GET",null).text()),ok,fail);
     }
+    public static void wearingIfAuthenticated(Consumer<CatalogClient.Item> ok, Consumer<String> fail) {
+        work(() -> {
+            String token = CapeHttp.cachedSiteBearer();
+            if (token == null) throw new CatalogClient.Failure(401, "signin");
+            return CatalogClient.wearing(CLIENT.request(ClientSettings.get().baseUrl, "GET", "/v1/me/wearing", token, null).text());
+        }, ok, fail);
+    }
     public static void wear(CatalogClient.Item item, Consumer<CatalogClient.Item> ok, Consumer<String> fail) {
         work(() -> CatalogClient.wearing(me("PUT",Map.of("source",item.source(),"id",item.id())).text()), worn -> {
             if (worn == null) { fail.accept(message("missing")); return; }

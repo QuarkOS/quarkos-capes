@@ -30,6 +30,17 @@ public final class ServiceUrl {
                     && !loopback(uri.getHost());
         } catch (IllegalArgumentException invalid) { return false; }
     }
+    public static String host(String value) {
+        if (value == null || value.isBlank()) return "";
+        try {
+            URI uri = URI.create(value.trim());
+            if (uri.getHost() == null) return "";
+            return uri.getPort() >= 0 ? uri.getHost() + ":" + uri.getPort() : uri.getHost();
+        } catch (IllegalArgumentException invalid) {
+            return "";
+        }
+    }
+
     public static boolean valid(String value) {
         if (value == null || value.isBlank()) return false;
         try {
