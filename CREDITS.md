@@ -5,6 +5,7 @@ Quark's Capes (mod id `quarkos_capes`) is original code by Emilio Schwaiger (Qua
 - Cloth Config by shedaniel, GNU LGPLv3. Shipped inside the mod jar. Cloth Config is not relicensed as MIT. https://github.com/shedaniel/ClothConfig
 - Mod Menu by TerraformersMC, MIT. Optional. Not inside the mod jar. https://github.com/TerraformersMC/ModMenu
 - OkHttp and Okio by Square, Apache-2.0. OkHttp 3.14.9 and Okio 1.17.5 are inside the mod jar.
+- MixinExtras by LlamaLad7, MIT. MixinExtras 0.5.0 is bundled inside the Forge 1.20.1 and 1.21.1 mod jars via Jar-in-Jar. https://github.com/LlamaLad7/MixinExtras
 - Gson by Google, Apache-2.0. Used through the copy Minecraft already ships. Not bundled again.
 - Stonecutter is the build layout for the supported Minecraft versions. It is a build plugin, not a runtime dependency.
 

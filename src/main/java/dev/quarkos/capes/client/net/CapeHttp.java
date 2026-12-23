@@ -542,7 +542,7 @@ public final class CapeHttp {
             authNote = message("publish_offline");
             return false;
         }
-        if (Boolean.getBoolean("quarkos_capes.harness") && dev.quarkos.capes.client.harness.HarnessAuth.active()) {
+        if (dev.quarkos.capes.DevFlags.HARNESS && Boolean.getBoolean("quarkos_capes.harness") && dev.quarkos.capes.client.harness.HarnessAuth.active()) {
             var session = dev.quarkos.capes.client.harness.HarnessAuth.complete(base, name);
             bearer = session.token();
             rememberBearer(uuid, base);

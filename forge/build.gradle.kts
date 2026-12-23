@@ -682,11 +682,18 @@ if (forgeNode == null) {
     if (clothVersion != null) {
         embed("me.shedaniel.cloth:cloth-config-forge:$clothVersion")
     }
+    val mixinExtrasVersion = if (minecraftVersion == "1.20.1" || minecraftVersion == "1.21.1") "0.5.0" else null
+    if (mixinExtrasVersion != null) {
+        embed("io.github.llamalad7:mixinextras-forge:$mixinExtrasVersion")
+    }
     val embeddedJars = buildList {
         add(EmbeddedJar("com.squareup.okhttp3", "okhttp", "3.14.9", "[3.14.9,3.15)", "okhttp-3.14.9.jar"))
         add(EmbeddedJar("com.squareup.okio", "okio", "1.17.5", "[1.17.5,1.18)", "okio-1.17.5.jar"))
         if (clothVersion != null) {
             add(EmbeddedJar("me.shedaniel.cloth", "cloth-config-forge", clothVersion, clothRange(clothVersion), "cloth-config-forge-$clothVersion-forge.jar"))
+        }
+        if (mixinExtrasVersion != null) {
+            add(EmbeddedJar("io.github.llamalad7", "mixinextras-forge", mixinExtrasVersion, "[$mixinExtrasVersion,)", "mixinextras-forge-$mixinExtrasVersion.jar"))
         }
     }
     val embeddedNames = embeddedJars.associate { it.artifact to it.fileName }
@@ -724,6 +731,10 @@ if (forgeNode == null) {
     dependencies {
         add("implementation", forgeMinecraft.dependency("net.minecraftforge:forge:${node.forgeCoordinate}"))
         add("annotationProcessor", "org.spongepowered:mixin:0.8.7:processor")
+        if (mixinExtrasVersion != null) {
+            add("compileOnly", "io.github.llamalad7:mixinextras-common:$mixinExtrasVersion")
+            add("annotationProcessor", "io.github.llamalad7:mixinextras-common:$mixinExtrasVersion")
+        }
         add("testImplementation", platform("org.junit:junit-bom:5.13.4"))
         add("testImplementation", "org.junit.jupiter:junit-jupiter")
         add("testRuntimeOnly", "org.junit.platform:junit-platform-launcher")

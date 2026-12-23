@@ -3,9 +3,15 @@ package dev.quarkos.capes.client.mixin;
 import com.mojang.blaze3d.vertex.PoseStack;
 import dev.quarkos.capes.client.render.CapeRenderPass;
 import org.spongepowered.asm.mixin.Mixin;
+import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
+import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 //? if <1.21.6 {
-/*import net.minecraft.client.gui.screens.inventory.InventoryScreen;
+/*//? if <1.21.2 {
+import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
+import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
+//?}
+import net.minecraft.client.gui.screens.inventory.InventoryScreen;
 
 @Mixin(InventoryScreen.class)
 *///?} else {
@@ -29,31 +35,31 @@ import net.minecraft.client.gui.render.state.pip.GuiEntityRenderState;
 //?}
 public class CapeGuiMixin {
     //? if <1.21.2 {
-    /*@org.spongepowered.asm.mixin.injection.Redirect(method = "renderEntityInInventory", require = 0, at = @org.spongepowered.asm.mixin.injection.At(
+    /*@WrapOperation(method = "renderEntityInInventory", require = 0, at = @At(
             value = "INVOKE", target = "Lcom/mojang/blaze3d/systems/RenderSystem;runAsFancy(Ljava/lang/Runnable;)V"))
-    private static void quarkosGui(Runnable render) {
+    private static void quarkosGui(Runnable render, Operation<Void> original) {
         CapeRenderPass.guiDepth++;
-        try { com.mojang.blaze3d.systems.RenderSystem.runAsFancy(render); }
+        try { original.call(render); }
         finally { CapeRenderPass.guiDepth--; }
     }
     *///?} else if <1.21.6 {
-    /*@org.spongepowered.asm.mixin.injection.Inject(method = "renderEntityInInventory(Lnet/minecraft/client/gui/GuiGraphics;FFFLorg/joml/Vector3f;Lorg/joml/Quaternionf;Lorg/joml/Quaternionf;Lnet/minecraft/world/entity/LivingEntity;)V", at = @org.spongepowered.asm.mixin.injection.At("HEAD"))
-    private static void quarkosGuiBegin(net.minecraft.client.gui.GuiGraphics graphics, float x, float y, float size, org.joml.Vector3f translation, org.joml.Quaternionf pose, org.joml.Quaternionf camera, net.minecraft.world.entity.LivingEntity entity, org.spongepowered.asm.mixin.injection.callback.CallbackInfo ci) {
+    /*@Inject(method = "renderEntityInInventory(Lnet/minecraft/client/gui/GuiGraphics;FFFLorg/joml/Vector3f;Lorg/joml/Quaternionf;Lorg/joml/Quaternionf;Lnet/minecraft/world/entity/LivingEntity;)V", at = @At("HEAD"))
+    private static void quarkosGuiBegin(net.minecraft.client.gui.GuiGraphics graphics, float x, float y, float size, org.joml.Vector3f translation, org.joml.Quaternionf pose, org.joml.Quaternionf camera, net.minecraft.world.entity.LivingEntity entity, CallbackInfo ci) {
         CapeRenderPass.guiDepth++;
     }
 
-    @org.spongepowered.asm.mixin.injection.Inject(method = "renderEntityInInventory(Lnet/minecraft/client/gui/GuiGraphics;FFFLorg/joml/Vector3f;Lorg/joml/Quaternionf;Lorg/joml/Quaternionf;Lnet/minecraft/world/entity/LivingEntity;)V", at = @org.spongepowered.asm.mixin.injection.At("RETURN"))
-    private static void quarkosGuiEnd(net.minecraft.client.gui.GuiGraphics graphics, float x, float y, float size, org.joml.Vector3f translation, org.joml.Quaternionf pose, org.joml.Quaternionf camera, net.minecraft.world.entity.LivingEntity entity, org.spongepowered.asm.mixin.injection.callback.CallbackInfo ci) {
+    @Inject(method = "renderEntityInInventory(Lnet/minecraft/client/gui/GuiGraphics;FFFLorg/joml/Vector3f;Lorg/joml/Quaternionf;Lorg/joml/Quaternionf;Lnet/minecraft/world/entity/LivingEntity;)V", at = @At("RETURN"))
+    private static void quarkosGuiEnd(net.minecraft.client.gui.GuiGraphics graphics, float x, float y, float size, org.joml.Vector3f translation, org.joml.Quaternionf pose, org.joml.Quaternionf camera, net.minecraft.world.entity.LivingEntity entity, CallbackInfo ci) {
         CapeRenderPass.guiDepth--;
     }
     *///?} else if <1.21.11 {
-    /*@Inject(method = "renderToTexture(Lnet/minecraft/client/gui/render/state/pip/GuiEntityRenderState;Lcom/mojang/blaze3d/vertex/PoseStack;)V", at = @org.spongepowered.asm.mixin.injection.At("HEAD"))
-    private void quarkosGuiBegin(GuiEntityRenderState state, PoseStack pose, org.spongepowered.asm.mixin.injection.callback.CallbackInfo ci) {
+    /*@Inject(method = "renderToTexture(Lnet/minecraft/client/gui/render/state/pip/GuiEntityRenderState;Lcom/mojang/blaze3d/vertex/PoseStack;)V", at = @At("HEAD"))
+    private void quarkosGuiBegin(GuiEntityRenderState state, PoseStack pose, CallbackInfo ci) {
         CapeRenderPass.guiDepth++;
     }
 
-    @Inject(method = "renderToTexture(Lnet/minecraft/client/gui/render/state/pip/GuiEntityRenderState;Lcom/mojang/blaze3d/vertex/PoseStack;)V", at = @org.spongepowered.asm.mixin.injection.At("RETURN"))
-    private void quarkosGuiEnd(GuiEntityRenderState state, PoseStack pose, org.spongepowered.asm.mixin.injection.callback.CallbackInfo ci) {
+    @Inject(method = "renderToTexture(Lnet/minecraft/client/gui/render/state/pip/GuiEntityRenderState;Lcom/mojang/blaze3d/vertex/PoseStack;)V", at = @At("RETURN"))
+    private void quarkosGuiEnd(GuiEntityRenderState state, PoseStack pose, CallbackInfo ci) {
         CapeRenderPass.guiDepth--;
     }
     *///?} else if >=26.1 {
