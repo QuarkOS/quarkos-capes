@@ -25,7 +25,7 @@ public final class CapeCalls {
                 if (ServiceUrl.valid(value)) return value.trim();
             }
         } catch (java.io.IOException ignored) { }
-        return "https://api.emilioschwaiger.com";
+        return NetworkHosts.DEFAULT_SERVICE_HOST;
     }
 
     public enum Kind {
@@ -85,20 +85,20 @@ public final class CapeCalls {
         String dashed = uuid == null ? "" : uuid.toString();
         String raw = dashed.replace("-", "");
         String url = switch (kind) {
-            case HEALTH -> root + "/v1/health";
-            case CHALLENGE -> root + "/v1/auth/challenge";
-            case MOJANG_JOIN -> "https://sessionserver.mojang.com/session/minecraft/join";
-            case COMPLETE -> root + "/v1/auth/complete";
-            case DELETE_SESSION -> root + "/v1/auth/session";
-            case GET_ONE, DELETE, PUT -> root + "/v1/capes/" + dashed;
-            case GET_BATCH -> root + "/v1/capes?uuids=" + dashed;
-            case GET_ASSET -> root + "/v1/capes/" + dashed + "/asset";
+            case HEALTH -> root + NetworkHosts.SERVICE_HEALTH_PATH;
+            case CHALLENGE -> root + NetworkHosts.SERVICE_CHALLENGE_PATH;
+            case MOJANG_JOIN -> NetworkHosts.MOJANG_SESSION_JOIN;
+            case COMPLETE -> root + NetworkHosts.SERVICE_COMPLETE_PATH;
+            case DELETE_SESSION -> root + NetworkHosts.SERVICE_SESSION_PATH;
+            case GET_ONE, DELETE, PUT -> root + NetworkHosts.SERVICE_CAPES_PATH + "/" + dashed;
+            case GET_BATCH -> root + NetworkHosts.SERVICE_CAPES_BATCH_PREFIX + dashed;
+            case GET_ASSET -> root + NetworkHosts.SERVICE_CAPES_PATH + "/" + dashed + "/asset";
             case PROVIDER -> providerUrl(provider, name, uuid, raw, dashed);
-            case GALLERY_LIST -> root + "/v1/gallery?q=" + enc(query) + "&style=" + enc(style)
+            case GALLERY_LIST -> root + NetworkHosts.SERVICE_GALLERY_PATH + "?q=" + enc(query) + "&style=" + enc(style)
                     + "&limit=" + Math.max(1, limit) + "&cursor=" + enc(cursor);
-            case GALLERY_ONE, GALLERY_PUT, GALLERY_DELETE -> root + "/v1/gallery/" + enc(galleryId);
-            case GALLERY_ASSET -> root + "/v1/gallery/" + enc(galleryId) + "/asset";
-            case GALLERY_REPORT -> root + "/v1/gallery/" + enc(galleryId) + "/report";
+            case GALLERY_ONE, GALLERY_PUT, GALLERY_DELETE -> root + NetworkHosts.SERVICE_GALLERY_PATH + "/" + enc(galleryId);
+            case GALLERY_ASSET -> root + NetworkHosts.SERVICE_GALLERY_PATH + "/" + enc(galleryId) + "/asset";
+            case GALLERY_REPORT -> root + NetworkHosts.SERVICE_GALLERY_PATH + "/" + enc(galleryId) + "/report";
         };
         String method = switch (kind) {
             case DELETE, DELETE_SESSION, GALLERY_DELETE -> "DELETE";
@@ -146,10 +146,10 @@ public final class CapeCalls {
     private static String providerUrl(String provider, String name, UUID uuid, String raw, String dashed) {
         String safeName = URLEncoder.encode(name == null ? "" : name, StandardCharsets.UTF_8);
         return switch (provider) {
-            case "optifine" -> "https://s.optifine.net/capes/" + safeName + ".png";
-            case "labymod" -> "https://dl.labymod.net/capes/" + dashed;
-            case "minecraftcapes" -> "https://api.minecraftcapes.net/profile/" + raw;
-            case "cosmetica" -> "https://api.cosmetica.cc/users/" + dashed + "/cape";
+            case "optifine" -> NetworkHosts.OPTIFINE_CAPES + safeName + ".png";
+            case "labymod" -> NetworkHosts.LABY_EQUIPPED + dashed;
+            case "minecraftcapes" -> NetworkHosts.MINECRAFTCAPES_PROFILE + raw;
+            case "cosmetica" -> NetworkHosts.COSMETICA_USERS + dashed + "/cape";
             default -> throw new IllegalArgumentException("unknown provider");
         };
     }

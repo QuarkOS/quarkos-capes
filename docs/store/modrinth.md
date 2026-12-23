@@ -19,7 +19,7 @@ Capes for everyone, no paywall. Pick a cape, make it move the way you like, and 
 - **Your own cape, your way.** Flat like vanilla, an animated frame strip, a cloth cape that waves, or a 3D model cloak.
 - **Physics you can tune.** Classic vanilla movement or cloth simulation (soft or stiff), smooth or blocky look, wind on or off, and a gravity slider.
 - **Live preview.** Settings and Browse show your player wearing the cape when the window has room. Show back turns the preview so you see the cape.
-- **Browse in game.** Browse lists capes and cloaks from the Quark's Capes service (`api.emilioschwaiger.com`). Search, filter by source and kind, sort by Popular, Newest or Name, preview on your player, then Wear or Unwear.
+- **Browse in game.** Browse defaults to reading community cloaks directly from `laby.net` and `texture.laby.net` for local try-on previews, and can also list capes and cloaks from the Quark's Capes service (`api.emilioschwaiger.com`). Search, filter by source and kind, sort by Popular, Newest or Name, preview on your player, then Wear or Unwear website capes.
 - **One-click wear.** Wearing a cape from Browse saves a reference for your Minecraft identity on the site. Other online players with the mod and Show others enabled can see it.
 - **See other players' capes.** Online players with Show others enabled can see website-worn and published capes. Local samples and edits stay local until shared. Optional read-only sources (OptiFine, LabyMod, MinecraftCapes, Cosmetica, Cloaks+) can be switched on in Sources.
 - **Link your website account** from in game with a short code from the site.

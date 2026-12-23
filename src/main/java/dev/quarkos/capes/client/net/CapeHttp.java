@@ -346,7 +346,7 @@ public final class CapeHttp {
         for (List<UUID> chunk : CatalogClient.chunks(legacy)) {
             try {
                 String ids = String.join(",", chunk.stream().map(UUID::toString).toList());
-                Reply response = raw("GET", URI.create(serviceBase(base) + "/v1/capes?uuids=" + ids),
+                Reply response = raw("GET", URI.create(serviceBase(base) + NetworkHosts.SERVICE_CAPES_BATCH_PREFIX + ids),
                         null, false, serviceBase(base), false);
                 if (response != null && response.status / 100 == 2) {
                     String body = response.text();
@@ -552,7 +552,7 @@ public final class CapeHttp {
             authNote = message("no_token");
             return false;
         }
-        CatalogClient.Reply challenge = siteExchange("POST", base.replaceAll("/+$", "") + "/v1/auth/challenge", null, null, new byte[0]);
+        CatalogClient.Reply challenge = siteExchange("POST", base.replaceAll("/+$", "") + NetworkHosts.SERVICE_CHALLENGE_PATH, null, null, new byte[0]);
         if (challenge.status() / 100 != 2) {
             authNote = message("no_challenge");
             return false;
@@ -564,13 +564,13 @@ public final class CapeHttp {
         }
         String rawId = uuid.toString().replace("-", "");
         String join = "{\"accessToken\":\"" + jsonEscape(token) + "\",\"selectedProfile\":\"" + rawId + "\",\"serverId\":\"" + jsonEscape(serverId) + "\"}";
-        Reply joined = raw("POST", URI.create("https://sessionserver.mojang.com/session/minecraft/join"), join.getBytes(StandardCharsets.UTF_8), false);
+        Reply joined = raw("POST", URI.create(NetworkHosts.MOJANG_SESSION_JOIN), join.getBytes(StandardCharsets.UTF_8), false);
         if (joined == null || joined.status / 100 != 2) {
             authNote = message("join_failed");
             return false;
         }
         String complete = "{\"username\":\"" + jsonEscape(name) + "\",\"serverId\":\"" + jsonEscape(serverId) + "\"}";
-        CatalogClient.Reply done = siteExchange("POST", base.replaceAll("/+$", "") + "/v1/auth/complete", null, null, complete.getBytes(StandardCharsets.UTF_8));
+        CatalogClient.Reply done = siteExchange("POST", base.replaceAll("/+$", "") + NetworkHosts.SERVICE_COMPLETE_PATH, null, null, complete.getBytes(StandardCharsets.UTF_8));
         if (done.status() / 100 != 2 || !base.equals(ClientSettings.get().baseUrl)) {
             authNote = message("session_failed");
             return false;
