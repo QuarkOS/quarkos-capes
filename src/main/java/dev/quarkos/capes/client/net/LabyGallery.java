@@ -1,6 +1,8 @@
 package dev.quarkos.capes.client.net;
 
 import dev.quarkos.capes.client.local.ClientSettings;
+import dev.quarkos.capes.client.local.OwnerCape;
+import dev.quarkos.capes.client.render.CapeTextures;
 import dev.quarkos.capes.sim.JsonValues;
 import net.minecraft.client.Minecraft;
 
@@ -139,6 +141,48 @@ public final class LabyGallery {
                 if (ClientSettings.get().localOnly) fail.accept(SiteApi.message("offline"));
                 else if (shown == null) fail.accept(SiteApi.message("image_error"));
                 else ok.accept(shown);
+            });
+        })) fail.accept(SiteApi.message("busy"));
+    }
+
+    /** Memory-only off-thread decode directly into a {@link CapeTextures.PreparedImage} for gallery thumbnails. */
+    public static void thumbnail(CatalogClient.Item item, java.util.function.BiConsumer<OwnerCape, CapeTextures.PreparedImage> ok, Consumer<String> fail) {
+        if (ClientSettings.get().localOnly) { fail.accept(SiteApi.message("offline")); return; }
+        String hash = item.id().startsWith("cloak:") ? item.id().substring(6) : "";
+        if (!LabySource.hashOk(hash)) { fail.accept(SiteApi.message("missing")); return; }
+        if (!CapeHttp.download(() -> {
+            CapeTextures.PreparedImage prepared = null;
+            OwnerCape cape = null;
+            try {
+                LabySource.Hit hit = LabySource.exchange(TEXTURE + hash + ".png", "gallery-texture", CapeHttp::labyExchange);
+                if (hit != null && hit.status() / 100 == 2 && hit.body() != null) {
+                    var atlas = LabySource.presentImage(hit.body());
+                    if (atlas != null) {
+                        int w = atlas.getWidth();
+                        int h = atlas.getHeight();
+                        prepared = CapeTextures.prepareThumbnail(atlas);
+                        if (prepared != null) {
+                            cape = SiteApi.owner(item, new byte[0]);
+                            cape.frameWidth = w;
+                            cape.frameHeight = h;
+                        }
+                    }
+                }
+            } catch (IOException ignored) {
+                if (prepared != null) prepared.close();
+                prepared = null;
+            }
+            CapeTextures.PreparedImage ready = prepared;
+            OwnerCape readyCape = cape;
+            Minecraft.getInstance().execute(() -> {
+                if (ClientSettings.get().localOnly) {
+                    if (ready != null) ready.close();
+                    fail.accept(SiteApi.message("offline"));
+                } else if (ready == null) {
+                    fail.accept(SiteApi.message("image_error"));
+                } else {
+                    ok.accept(readyCape, ready);
+                }
             });
         })) fail.accept(SiteApi.message("busy"));
     }

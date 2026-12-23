@@ -42,6 +42,7 @@ public final class CapeScreen extends CapeUiScreen {
     private CapeGridLayout grid;
     private Rect shelf, sidebar, shapeBar, footer, statusPill, actions;
     private int titleWidth, page, footerNoteY;
+    private volatile int generation;
     private OwnerCape observedCape;
     private String equipped;
     private String note = "";
@@ -107,17 +108,16 @@ public final class CapeScreen extends CapeUiScreen {
             button(text("site.previous"), new Rect(shelf.right() - 91, y, 48, 14), Face.BUTTON, () -> changePage(-1)).active = page > 0;
             button(text("site.next"), new Rect(shelf.right() - 40, y, 36, 14), Face.BUTTON, () -> changePage(1)).active = page + 1 < grid.pages(ids.size());
         }
+        int ticket = ++generation;
         int start = page * grid.capacity();
         for (int i = start; i < Math.min(ids.size(), start + grid.capacity()); i++) {
             String id = ids.get(i);
             boolean local = CURRENT.equals(id);
             OwnerCape art = local ? cape : CapeThumbs.sample(id);
             String key = local ? CURRENT_TEXTURE : "sample/" + id;
-            var image = CapeTextures.get(key);
-            if (image == null) image = CapeTextures.upload(key, art.png, false, false);
-            var texture = image;
+            ensureCardTexture(key, art.png, ticket);
             Button card = addRenderableWidget(CapeTheme.card(capeName(id), null, grid.card(i - start),
-                    (graphics, area) -> CapeThumbs.draw(graphics, area, texture, selection.equipped(id) ? OwnerCape.get() : art),
+                    (graphics, area) -> CapeThumbs.draw(graphics, area, CapeTextures.get(key), selection.equipped(id) ? OwnerCape.get() : art),
                     () -> false, () -> selection.equipped(id), () -> equip(id)));
             cards.put(id, card);
         }
@@ -242,13 +242,26 @@ public final class CapeScreen extends CapeUiScreen {
 
     @Override
     public void removed() {
+        generation++;
         LocalFiles.autosave(true);
         clearCurrentTexture();
         super.removed();
     }
 
+    private void ensureCardTexture(String key, byte[] png, int ticket) {
+        if (CapeTextures.get(key) != null || png == null || png.length == 0) return;
+        if (CapeTextures.bindBundled(key, png) != null) return;
+        CapeTextures.prepareAsync(() -> {
+            if (ticket != generation) return;
+            CapeTextures.PreparedImage prepared = CapeTextures.prepare(png, false, false, false);
+            if (prepared == null) return;
+            CapeTextures.enqueue(key, prepared, CapeTextures.Priority.HIGH,
+                    () -> ticket == generation && minecraft.screen == this, null, null);
+        });
+    }
+
     private static void clearCurrentTexture() {
-        if (CapeTextures.get(CURRENT_TEXTURE) != null) CapeTextures.clear(CURRENT_TEXTURE);
+        CapeTextures.clear(CURRENT_TEXTURE);
     }
 
     @Override

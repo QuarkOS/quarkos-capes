@@ -44,7 +44,8 @@ abstract class CapeBrowserScreen<T> extends CapeUiScreen {
     private CapeGridLayout grid;
     private Rect body, details, statusLine;
     private EditBox search;
-    private int titleWidth, emptyY, page, offset, generation;
+    private int titleWidth, emptyY, page, offset;
+    private volatile int generation;
     private boolean compact, initialized, returnToLastPage, openedOnline;
     private CapeHttp.ServiceIssue displayedIssue;
     private Integer total;
@@ -72,6 +73,22 @@ abstract class CapeBrowserScreen<T> extends CapeUiScreen {
 
     protected void requestThumbnail(T item, Consumer<OwnerCape> ready, Consumer<String> error) {
         requestPreview(item, ready, error);
+    }
+
+    protected void requestPreparedThumbnail(T item, java.util.function.BiConsumer<OwnerCape, CapeTextures.PreparedImage> ready, Consumer<String> error) {
+        int ticket = generation;
+        requestThumbnail(item, cape -> {
+            if (!current(ticket) || cape == null || cape.png.length == 0) return;
+            CapeTextures.prepareAsync(() -> {
+                if (ticket != generation) return;
+                CapeTextures.PreparedImage prepared = CapeTextures.prepareThumbnail(cape.png);
+                if (prepared == null) return;
+                minecraft.execute(() -> {
+                    if (current(ticket)) ready.accept(cape, prepared);
+                    else prepared.close();
+                });
+            });
+        }, error);
     }
 
     protected boolean localOnly() { return ClientSettings.get().localOnly; }
@@ -346,10 +363,20 @@ abstract class CapeBrowserScreen<T> extends CapeUiScreen {
         String id = key(item);
         if (!requested.add(id)) return;
         int ticket = generation;
-        requestThumbnail(item, cape -> {
-            if (!current(ticket) || cape.png.length == 0) return;
-            var image = CapeTextures.uploadThumbnail(textureKey(id), cape.png);
-            if (image != null) art.put(id, new Art(CapeThumbs.Meta.from(cape), image));
+        requestPreparedThumbnail(item, (cape, prepared) -> {
+            if (!current(ticket) || prepared == null) {
+                if (prepared != null) prepared.close();
+                return;
+            }
+            CapeThumbs.Meta meta = CapeThumbs.Meta.from(cape);
+            CapeTextures.enqueue(
+                    textureKey(id),
+                    prepared,
+                    CapeTextures.Priority.LOW,
+                    () -> current(ticket),
+                    image -> art.put(id, new Art(meta, image)),
+                    null
+            );
         }, ignored -> { });
     }
 
@@ -385,7 +412,7 @@ abstract class CapeBrowserScreen<T> extends CapeUiScreen {
     }
 
     private void clearArt() {
-        art.keySet().forEach(id -> CapeTextures.clear(textureKey(id)));
+        requested.forEach(id -> CapeTextures.clear(textureKey(id)));
         art.clear();
         requested.clear();
     }

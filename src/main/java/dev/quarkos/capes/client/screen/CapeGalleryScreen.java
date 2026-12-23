@@ -167,6 +167,17 @@ public final class CapeGalleryScreen extends CapeBrowserScreen<CapeGalleryScreen
         else CapeHttp.openThumbnail(row.entry().id(), opened -> ready.accept(CapeHttp.owner(opened.detail(), opened.png())), error);
     }
 
+    @Override
+    protected void requestPreparedThumbnail(Row row, java.util.function.BiConsumer<OwnerCape, dev.quarkos.capes.client.render.CapeTextures.PreparedImage> ready, Consumer<String> error) {
+        if (row.sample() != null) {
+            OwnerCape sample = CapeThumbs.sample(row.sample());
+            ready.accept(sample, dev.quarkos.capes.client.render.CapeTextures.prepare(sample.png, false, false, false));
+        } else {
+            CapeHttp.openThumbnailPrepared(row.entry().id(),
+                    opened -> ready.accept(CapeHttp.owner(opened.detail(), new byte[0]), opened.prepared()), error);
+        }
+    }
+
     private void wear() {
         Row row = selected();
         if (row == null || saving || !previewReady() || equipped(row) || offline()) return;

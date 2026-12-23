@@ -111,12 +111,9 @@ public final class SiteApi {
         if (ClientSettings.get().localOnly) { fail.accept(message("offline")); return; }
         String base = ClientSettings.get().baseUrl;
         if (!CapeHttp.download(() -> {
-            try {
-                byte[] bytes = CapeHttp.siteImage(base, item.textureUrl());
-                if (!item.sha256().isBlank()) {
-                    String hash = java.util.HexFormat.of().formatHex(java.security.MessageDigest.getInstance("SHA-256").digest(bytes));
-                    if (!hash.equalsIgnoreCase(item.sha256())) throw new java.io.IOException("hash");
-                }
+            try (CapeHttp.DecodedImage decoded = CapeHttp.siteImageDecoded(base, item.textureUrl())) {
+                byte[] bytes = decoded.bytes();
+                verifyHash(item, bytes);
                 byte[] png = CatalogTexture.localPng(item, bytes);
                 Minecraft.getInstance().execute(() -> {
                     if (!ClientSettings.get().localOnly && base.equals(ClientSettings.get().baseUrl)) ok.accept(png);
@@ -125,6 +122,43 @@ public final class SiteApi {
             } catch (Exception e) { Minecraft.getInstance().execute(() -> fail.accept(failure(e))); }
         })) fail.accept(message("busy"));
     }
+
+    public static void thumbnail(CatalogClient.Item item, java.util.function.BiConsumer<OwnerCape, CapeTextures.PreparedImage> ok, Consumer<String> fail) {
+        if (ClientSettings.get().localOnly) { fail.accept(message("offline")); return; }
+        String base = ClientSettings.get().baseUrl;
+        if (!CapeHttp.download(() -> {
+            CapeTextures.PreparedImage prepared = null;
+            try (CapeHttp.DecodedImage decoded = CapeHttp.siteImageDecoded(base, item.textureUrl())) {
+                byte[] bytes = decoded.bytes();
+                verifyHash(item, bytes);
+                OwnerCape cape = owner(item, bytes);
+                var horizontal = CatalogTexture.horizontal(item, decoded.takeImage());
+                prepared = CapeTextures.prepareThumbnail(horizontal);
+                if (prepared == null) throw new CatalogClient.Failure(0, "image_error");
+                CapeTextures.PreparedImage ready = prepared;
+                prepared = null;
+                Minecraft.getInstance().execute(() -> {
+                    if (!ClientSettings.get().localOnly && base.equals(ClientSettings.get().baseUrl)) {
+                        ok.accept(cape, ready);
+                    } else {
+                        ready.close();
+                        fail.accept(message("offline"));
+                    }
+                });
+            } catch (Exception e) {
+                if (prepared != null) prepared.close();
+                Minecraft.getInstance().execute(() -> fail.accept(failure(e)));
+            }
+        })) fail.accept(message("busy"));
+    }
+
+    private static void verifyHash(CatalogClient.Item item, byte[] bytes) throws Exception {
+        if (!item.sha256().isBlank()) {
+            String hash = java.util.HexFormat.of().formatHex(java.security.MessageDigest.getInstance("SHA-256").digest(bytes));
+            if (!hash.equalsIgnoreCase(item.sha256())) throw new java.io.IOException("hash");
+        }
+    }
+
     public static void tick(Minecraft client) {
         if (world != client.level) { world = client.level; REMOTE.clear(); PENDING_IMAGES.clear(); remoteGeneration++; tick = 0; }
         REMOTE.keySet().removeIf(id -> PlayerFacts.byUuid(id) == null);
@@ -163,16 +197,57 @@ public final class SiteApi {
         if (identity.equals(REMOTE.get(id)) && CapeBook.remote(id)!=null && CapeTextures.get(CapeBook.textureKey(id))!=null) return;
         if (identity.equals(PENDING_IMAGES.put(id, identity))) return;
         int request = remoteGeneration;
-        image(item, png -> {
-            if (request != remoteGeneration || !PENDING_IMAGES.remove(id, identity)) return;
-            ClientSettings latest = ClientSettings.get();
-            if (PlayerFacts.byUuid(id) == null || !latest.showOthers || latest.localOnly || (item.source().equals("labymod") && !latest.enableLabyMod)) return;
-            OwnerCape cape = owner(item,png);
-            var texture = CapeTextures.upload(CapeBook.textureKey(id),png,false,false);
-            if (texture == null) return;
-            CapeBook.remote(id,new CapeBook.Remote(cape.style,cape.animateFrames,cape.frameCount,cape.frameWidth,cape.frameHeight,cape.frameDelayMs,cape.modelJson,"accepted"));
-            CapeBook.remoteSource(id,item.source()); REMOTE.put(id,identity);
-            CapeBook.provider(id, null);
-        }, ignored -> { if (request == remoteGeneration) PENDING_IMAGES.remove(id, identity); });
+        String base = s.baseUrl;
+        Runnable releasePending = () -> Minecraft.getInstance().execute(() -> {
+            if (request == remoteGeneration) PENDING_IMAGES.remove(id, identity);
+        });
+        if (!CapeHttp.download(() -> {
+            CapeTextures.PreparedImage prepared = null;
+            try (CapeHttp.DecodedImage decoded = CapeHttp.siteImageDecoded(base, item.textureUrl())) {
+                byte[] bytes = decoded.bytes();
+                verifyHash(item, bytes);
+                OwnerCape cape = owner(item, bytes);
+                var horizontal = CatalogTexture.horizontal(item, decoded.takeImage());
+                prepared = CapeTextures.prepare(horizontal, false, false, false);
+                if (prepared == null) {
+                    releasePending.run();
+                    return;
+                }
+                CapeTextures.PreparedImage ready = prepared;
+                prepared = null;
+                boolean queued = CapeTextures.enqueue(
+                        CapeBook.textureKey(id),
+                        ready,
+                        CapeTextures.Priority.NORMAL,
+                        () -> {
+                            ClientSettings latest = ClientSettings.get();
+                            return request == remoteGeneration
+                                    && identity.equals(PENDING_IMAGES.get(id))
+                                    && base.equals(latest.baseUrl)
+                                    && PlayerFacts.byUuid(id) != null
+                                    && latest.showOthers
+                                    && !latest.localOnly
+                                    && (!item.source().equals("labymod") || latest.enableLabyMod);
+                        },
+                        texture -> {
+                            if (request != remoteGeneration || !PENDING_IMAGES.remove(id, identity)) return;
+                            CapeBook.remote(id, new CapeBook.Remote(cape.style, cape.animateFrames, cape.frameCount,
+                                    cape.frameWidth, cape.frameHeight, cape.frameDelayMs, cape.modelJson, "accepted"));
+                            CapeBook.remoteSource(id, item.source());
+                            REMOTE.put(id, identity);
+                            CapeBook.provider(id, null);
+                        },
+                        () -> {
+                            if (request == remoteGeneration) PENDING_IMAGES.remove(id, identity);
+                        }
+                );
+                if (!queued) releasePending.run();
+            } catch (Exception ignored) {
+                if (prepared != null) prepared.close();
+                releasePending.run();
+            }
+        })) {
+            PENDING_IMAGES.remove(id, identity);
+        }
     }
 }

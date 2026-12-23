@@ -217,6 +217,44 @@ public final class CapeHttp {
         open(id, ok, fail, true);
     }
 
+    public static void openThumbnailPrepared(String id, Consumer<OpenedPrepared> ok, Consumer<String> fail) {
+        if (ClientSettings.get().localOnly) {
+            fail.accept(message("offline")); return;
+        }
+        Runnable request = () -> {
+            CapeTextures.PreparedImage prepared = null;
+            try {
+                Reply meta = send(CapeCalls.Kind.GALLERY_ONE, id, "", "", 12, "", null);
+                if (meta == null || meta.status / 100 != 2) {
+                    Minecraft.getInstance().execute(() -> fail.accept(message("cape_unavailable")));
+                    return;
+                }
+                GalleryPages.Detail detail = GalleryPages.detail(meta.text());
+                try (Reply asset = sendBytes(CapeCalls.Kind.GALLERY_ASSET, id)) {
+                    if (asset == null || asset.status / 100 != 2) {
+                        Minecraft.getInstance().execute(() -> fail.accept(message("cape_unavailable")));
+                        return;
+                    }
+                    var decoded = asset.takeDecoded();
+                    prepared = decoded != null
+                            ? CapeTextures.prepareThumbnail(decoded)
+                            : CapeTextures.prepareThumbnail(asset.bytes);
+                }
+                if (prepared == null) {
+                    Minecraft.getInstance().execute(() -> fail.accept(message("cape_unavailable")));
+                    return;
+                }
+                CapeTextures.PreparedImage ready = prepared;
+                prepared = null;
+                Minecraft.getInstance().execute(() -> ok.accept(new OpenedPrepared(detail, ready)));
+            } catch (Exception e) {
+                if (prepared != null) prepared.close();
+                Minecraft.getInstance().execute(() -> fail.accept(serviceFailure(e, "cape_unavailable")));
+            }
+        };
+        if (!download(request)) fail.accept(message("busy"));
+    }
+
     private static void open(String id, Consumer<Opened> ok, Consumer<String> fail, boolean thumbnail) {
         if (ClientSettings.get().localOnly) {
             fail.accept(message("offline")); return;
@@ -229,12 +267,15 @@ public final class CapeHttp {
                     return;
                 }
                 GalleryPages.Detail detail = GalleryPages.detail(meta.text());
-                Reply asset = sendBytes(CapeCalls.Kind.GALLERY_ASSET, id);
-                if (asset == null || asset.status / 100 != 2) {
-                    Minecraft.getInstance().execute(() -> fail.accept(message("cape_unavailable")));
-                    return;
+                byte[] bytes;
+                try (Reply asset = sendBytes(CapeCalls.Kind.GALLERY_ASSET, id)) {
+                    if (asset == null || asset.status / 100 != 2) {
+                        Minecraft.getInstance().execute(() -> fail.accept(message("cape_unavailable")));
+                        return;
+                    }
+                    bytes = asset.bytes;
                 }
-                Minecraft.getInstance().execute(() -> ok.accept(new Opened(detail, asset.bytes)));
+                Minecraft.getInstance().execute(() -> ok.accept(new Opened(detail, bytes)));
             } catch (Exception e) {
                 Minecraft.getInstance().execute(() -> fail.accept(serviceFailure(e, "cape_unavailable")));
             }
@@ -329,9 +370,75 @@ public final class CapeHttp {
     public record Opened(GalleryPages.Detail detail, byte[] png) {
     }
 
-    private record Reply(int status, byte[] bytes, String contentType, String etag, String retryAfter) {
+    public record OpenedPrepared(GalleryPages.Detail detail, CapeTextures.PreparedImage prepared) {
+    }
+
+    public static final class DecodedImage implements AutoCloseable {
+        private final byte[] bytes;
+        private com.mojang.blaze3d.platform.NativeImage image;
+
+        DecodedImage(byte[] bytes, com.mojang.blaze3d.platform.NativeImage image) {
+            this.bytes = bytes;
+            this.image = image;
+        }
+
+        public byte[] bytes() {
+            return bytes;
+        }
+
+        public com.mojang.blaze3d.platform.NativeImage takeImage() {
+            var owned = image;
+            image = null;
+            return owned;
+        }
+
+        @Override
+        public void close() {
+            if (image != null) {
+                image.close();
+                image = null;
+            }
+        }
+    }
+
+    private static final class Reply implements AutoCloseable {
+        final int status;
+        final byte[] bytes;
+        final String contentType;
+        final String etag;
+        final String retryAfter;
+        private com.mojang.blaze3d.platform.NativeImage decoded;
+
+        Reply(int status, byte[] bytes, String contentType, String etag, String retryAfter) {
+            this(status, bytes, contentType, etag, retryAfter, null);
+        }
+
+        Reply(int status, byte[] bytes, String contentType, String etag, String retryAfter,
+              com.mojang.blaze3d.platform.NativeImage decoded) {
+            this.status = status;
+            this.bytes = bytes;
+            this.contentType = contentType;
+            this.etag = etag;
+            this.retryAfter = retryAfter;
+            this.decoded = decoded;
+        }
+
         String text() {
             return new String(bytes, StandardCharsets.UTF_8);
+        }
+
+        com.mojang.blaze3d.platform.NativeImage takeDecoded() {
+            var owned = decoded;
+            decoded = null;
+            return owned;
+        }
+
+        @Override
+        public void close() {
+            if (decoded != null) {
+                decoded.close();
+                decoded = null;
+            }
         }
     }
 
@@ -430,22 +537,33 @@ public final class CapeHttp {
         }
         try {
             String base = ClientSettings.get().baseUrl;
-            Reply response = sendBytes(CapeCalls.Kind.GET_ASSET, uuid.toString());
-            if (response == null || response.status / 100 != 2) {
+            CapeTextures.PreparedImage prepared;
+            try (Reply response = sendBytes(CapeCalls.Kind.GET_ASSET, uuid.toString())) {
+                if (response == null || response.status / 100 != 2) {
+                    return;
+                }
+                var decoded = response.takeDecoded();
+                prepared = decoded != null
+                        ? CapeTextures.prepare(decoded, false, false, false)
+                        : CapeTextures.prepare(response.bytes, false, false, false);
+            }
+            if (prepared == null) {
                 return;
             }
-            byte[] png = response.bytes;
-            Minecraft.getInstance().execute(() -> {
-                if (generation == SiteApi.generation() && !ClientSettings.get().localOnly && ClientSettings.get().showOthers && base.equals(ClientSettings.get().baseUrl)
-                        && PlayerFacts.byUuid(uuid) != null && !SiteApi.hasReference(uuid)) {
-                    if (CapeTextures.upload(CapeBook.textureKey(uuid), png, false, false) != null) {
+            CapeTextures.enqueue(
+                    CapeBook.textureKey(uuid),
+                    prepared,
+                    CapeTextures.Priority.NORMAL,
+                    () -> generation == SiteApi.generation() && !ClientSettings.get().localOnly && ClientSettings.get().showOthers
+                            && base.equals(ClientSettings.get().baseUrl) && PlayerFacts.byUuid(uuid) != null && !SiteApi.hasReference(uuid),
+                    uploaded -> {
                         CapeBook.Remote remote = CapeBook.remote(uuid);
                         if (remote != null && "accepted".equals(remote.status())) {
                             CapeBook.provider(uuid, null);
                         }
-                    }
-                }
-            });
+                    },
+                    null
+            );
         } catch (Exception ignored) {
             // Missing assets stay on the vanilla cape.
         }
@@ -458,22 +576,27 @@ public final class CapeHttp {
         Long last = PROVIDER_ATTEMPTS.putIfAbsent(fact.id(), now);
         if (last != null && now - last < 60_000L) return;
         PROVIDER_ATTEMPTS.put(fact.id(), now);
+        String key = "provider/" + fact.id();
         for (String provider : CapeCalls.PROVIDERS) {
             if (!settings.providerEnabled(provider)) {
                 continue;
             }
             try {
                 if ("labymod".equals(provider)) {
-                    byte[] png = LabySource.worn(true, fact.id(), LocalFiles.folder(), CapeHttp::labyHit);
-                    if (png != null) {
-                        Minecraft.getInstance().execute(() -> {
-                            if (generation != SiteApi.generation() || !providerAllowed(fact.id(), provider)) return;
-                            CapeTextures.Image stored = CapeTextures.upload("provider/" + fact.id(), png, true, false, true);
-                            if (stored != null) {
-                                CapeBook.provider(fact.id(), "provider/" + fact.id(), provider);
-                            }
-                        });
-                        return;
+                    var atlas = LabySource.wornImage(true, fact.id(), LocalFiles.folder(), CapeHttp::labyHit);
+                    if (atlas != null) {
+                        CapeTextures.PreparedImage prepared = CapeTextures.prepare(atlas, true, false, true);
+                        if (prepared != null) {
+                            CapeTextures.enqueue(
+                                    key,
+                                    prepared,
+                                    CapeTextures.Priority.NORMAL,
+                                    () -> generation == SiteApi.generation() && providerAllowed(fact.id(), provider),
+                                    stored -> CapeBook.provider(fact.id(), key, provider),
+                                    null
+                            );
+                            return;
+                        }
                     }
                     continue;
                 }
@@ -496,25 +619,32 @@ public final class CapeHttp {
                     if (image == null || image.status / 100 != 2) {
                         continue;
                     }
-                    byte[] png = image.bytes;
-                    boolean animated = link.animated();
-                    Minecraft.getInstance().execute(() -> {
-                        if (generation != SiteApi.generation() || !providerAllowed(fact.id(), provider)) return;
-                        CapeTextures.Image stored = CapeTextures.upload("provider/" + fact.id(), png, animated, false);
-                        if (stored != null) {
-                            CapeBook.provider(fact.id(), "provider/" + fact.id(), provider);
-                        }
-                    });
+                    CapeTextures.PreparedImage prepared = CapeTextures.prepare(image.bytes, link.animated(), false, false);
+                    if (prepared != null) {
+                        CapeTextures.enqueue(
+                                key,
+                                prepared,
+                                CapeTextures.Priority.NORMAL,
+                                () -> generation == SiteApi.generation() && providerAllowed(fact.id(), provider),
+                                stored -> CapeBook.provider(fact.id(), key, provider),
+                                null
+                        );
+                        return;
+                    }
+                    continue;
+                }
+                CapeTextures.PreparedImage prepared = CapeTextures.prepare(body, false, false, false);
+                if (prepared != null) {
+                    CapeTextures.enqueue(
+                            key,
+                            prepared,
+                            CapeTextures.Priority.NORMAL,
+                            () -> generation == SiteApi.generation() && providerAllowed(fact.id(), provider),
+                            stored -> CapeBook.provider(fact.id(), key, provider),
+                            null
+                    );
                     return;
                 }
-                Minecraft.getInstance().execute(() -> {
-                    if (generation != SiteApi.generation() || !providerAllowed(fact.id(), provider)) return;
-                    CapeTextures.Image stored = CapeTextures.upload("provider/" + fact.id(), body, false, false);
-                    if (stored != null) {
-                        CapeBook.provider(fact.id(), "provider/" + fact.id(), provider);
-                    }
-                });
-                return;
             } catch (Exception ignored) {
                 // Try the next provider.
             }
@@ -791,15 +921,19 @@ public final class CapeHttp {
         }
         var reason = ServiceResponse.classify(request.method(), path, reply.status, reply.contentType,
                 reply.bytes, image, request.header("If-None-Match") != null);
+        com.mojang.blaze3d.platform.NativeImage decoded = null;
         if (reason == null && image && reply.status / 100 == 2) {
             try {
-                validateImage(reply.bytes);
+                decoded = validateImage(reply.bytes);
             } catch (CatalogClient.Failure invalid) {
                 reason = ServiceResponse.OfflineReason.INVALID_RESPONSE;
             }
         }
-        if (reason != null) throw unavailable(base, request.method(), path, reason, reply.status, reply.retryAfter);
-        return reply;
+        if (reason != null) {
+            if (decoded != null) decoded.close();
+            throw unavailable(base, request.method(), path, reason, reply.status, reply.retryAfter);
+        }
+        return decoded == null ? reply : new Reply(reply.status, reply.bytes, reply.contentType, reply.etag, reply.retryAfter, decoded);
     }
 
     private static CatalogClient.Failure unavailable(String base, String method, String path,
@@ -813,26 +947,47 @@ public final class CapeHttp {
         return new CatalogClient.Failure(status, "offline");
     }
 
-    private static void validateImage(byte[] bytes) throws CatalogClient.Failure {
+    private static com.mojang.blaze3d.platform.NativeImage validateImage(byte[] bytes) throws CatalogClient.Failure {
         if (!dev.quarkos.capes.sim.ImageLimits.png(bytes)) throw new CatalogClient.Failure(0, "image_error");
         var header = java.nio.ByteBuffer.wrap(bytes);
         int width = header.getInt(16), height = header.getInt(20);
-        try (var image = com.mojang.blaze3d.platform.NativeImage.read(new java.io.ByteArrayInputStream(bytes))) {
-            if (image.getWidth() != width || image.getHeight() != height) throw new CatalogClient.Failure(0, "image_error");
-        } catch (Exception invalid) { throw new CatalogClient.Failure(0, "image_error"); }
+        com.mojang.blaze3d.platform.NativeImage image = null;
+        try {
+            image = com.mojang.blaze3d.platform.NativeImage.read(new java.io.ByteArrayInputStream(bytes));
+            if (image.getWidth() != width || image.getHeight() != height) {
+                image.close();
+                throw new CatalogClient.Failure(0, "image_error");
+            }
+            return image;
+        } catch (CatalogClient.Failure failure) {
+            throw failure;
+        } catch (Exception invalid) {
+            if (image != null) image.close();
+            throw new CatalogClient.Failure(0, "image_error");
+        }
     }
 
-    public static byte[] siteImage(String configuredBase, String url) throws Exception {
+    public static DecodedImage siteImageDecoded(String configuredBase, String url) throws Exception {
         String base = serviceBase(configuredBase);
         ensureCurrentService(base);
         URI uri = URI.create(url);
         boolean serviceAsset = ServiceUrl.sameOrigin(url, base);
-        Reply response = raw("GET", uri, null, false, serviceAsset ? base : null, true);
-        if (response == null || response.status / 100 != 2) {
-            throw new CatalogClient.Failure(response == null ? 0 : response.status, "image_error");
+        try (Reply response = raw("GET", uri, null, false, serviceAsset ? base : null, true)) {
+            if (response == null || response.status / 100 != 2) {
+                throw new CatalogClient.Failure(response == null ? 0 : response.status, "image_error");
+            }
+            var decoded = serviceAsset ? response.takeDecoded() : validateImage(response.bytes);
+            if (decoded == null) {
+                decoded = validateImage(response.bytes);
+            }
+            return new DecodedImage(response.bytes, decoded);
         }
-        if (!serviceAsset) validateImage(response.bytes);
-        return response.bytes;
+    }
+
+    public static byte[] siteImage(String configuredBase, String url) throws Exception {
+        try (DecodedImage decoded = siteImageDecoded(configuredBase, url)) {
+            return decoded.bytes();
+        }
     }
 
     private static byte[] multipart(OwnerCape cape) {
