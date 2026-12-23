@@ -1,5 +1,7 @@
 package dev.quarkos.capes;
 
+import dev.quarkos.capes.client.net.CapeHttp;
+import dev.quarkos.capes.client.screen.CapeGalleryScreen;
 import dev.quarkos.capes.client.screen.ui.CapeGridLayout;
 import dev.quarkos.capes.client.screen.ui.CapeGridLayout.Rect;
 import dev.quarkos.capes.client.screen.ui.CapeSelection;
@@ -7,6 +9,12 @@ import dev.quarkos.capes.client.screen.ui.CapeStyles;
 import dev.quarkos.capes.client.screen.ui.CapeStyles.Chip;
 import dev.quarkos.capes.client.screen.ui.CapeText;
 import org.junit.jupiter.api.Test;
+
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -150,5 +158,72 @@ class CapeUiLogicTest {
         assertTrue(selection.equipped("ours/slide"));
         selection.equip(null);
         assertFalse(selection.equipped("ours/slide"));
+    }
+
+    @Test void galleryUuidSyntaxValidationAvoidsExceptions() {
+        assertTrue(CapeGalleryScreen.isUuid("853c80ef-3c37-49fd-aa65-12b9b86ad9e6"));
+        assertTrue(CapeGalleryScreen.isUuid("853C80EF-3C37-49FD-AA65-12B9B86AD9E6"));
+        assertFalse(CapeGalleryScreen.isUuid(null));
+        assertFalse(CapeGalleryScreen.isUuid(""));
+        assertFalse(CapeGalleryScreen.isUuid("LabyMod community"));
+        assertFalse(CapeGalleryScreen.isUuid("853c80ef3c3749fdaa6512b9b86ad9e6"));
+        assertFalse(CapeGalleryScreen.isUuid("853c80ef-3c37-49fd-aa65-12b9b86ad9eg"));
+        assertFalse(CapeGalleryScreen.isUuid("853c80ef-3c37-49fd-aa65-12b9b86ad9e60"));
+    }
+
+    @Test void staleThumbnailDownloadSkipsWorkBeforeExecution() throws Exception {
+        AtomicInteger runs = new AtomicInteger();
+        assertTrue(CapeHttp.download(() -> false, runs::incrementAndGet));
+        assertEquals(0, runs.get());
+
+        // Occupy both DOWNLOADS workers, queue a third job, then invalidate its ticket before it starts.
+        CountDownLatch workersBusy = new CountDownLatch(2);
+        CountDownLatch releaseWorkers = new CountDownLatch(1);
+        for (int i = 0; i < 2; i++) {
+            assertTrue(CapeHttp.download(() -> {
+                workersBusy.countDown();
+                try { releaseWorkers.await(5, TimeUnit.SECONDS); }
+                catch (InterruptedException ignored) { Thread.currentThread().interrupt(); }
+            }));
+        }
+        assertTrue(workersBusy.await(5, TimeUnit.SECONDS));
+
+        AtomicBoolean valid = new AtomicBoolean(true);
+        AtomicInteger staleRuns = new AtomicInteger();
+        assertTrue(CapeHttp.download(valid::get, staleRuns::incrementAndGet));
+        valid.set(false);
+        releaseWorkers.countDown();
+
+        CountDownLatch drained = new CountDownLatch(1);
+        assertTrue(CapeHttp.download(drained::countDown));
+        assertTrue(drained.await(5, TimeUnit.SECONDS));
+        assertEquals(0, staleRuns.get());
+    }
+
+    @Test void pollingExecutorIsIsolatedFromInteractiveExec() throws Exception {
+        CountDownLatch pollStarted = new CountDownLatch(1);
+        CountDownLatch releasePoll = new CountDownLatch(1);
+        AtomicReference<String> pollThread = new AtomicReference<>();
+        assertTrue(CapeHttp.poll(() -> {
+            pollThread.set(Thread.currentThread().getName());
+            pollStarted.countDown();
+            try { releasePoll.await(5, TimeUnit.SECONDS); }
+            catch (InterruptedException ignored) { Thread.currentThread().interrupt(); }
+        }));
+        assertTrue(pollStarted.await(5, TimeUnit.SECONDS));
+
+        CountDownLatch interactiveDone = new CountDownLatch(1);
+        AtomicReference<String> execThread = new AtomicReference<>();
+        assertTrue(CapeHttp.execute(() -> {
+            execThread.set(Thread.currentThread().getName());
+            interactiveDone.countDown();
+        }));
+        try {
+            assertTrue(interactiveDone.await(5, TimeUnit.SECONDS));
+            assertEquals("quarkos-capes-poll", pollThread.get());
+            assertEquals("quarkos-capes", execThread.get());
+        } finally {
+            releasePoll.countDown();
+        }
     }
 }

@@ -30,7 +30,15 @@ public final class ClientSettings {
         return current;
     }
 
+    public static void set(ClientSettings settings) {
+        current = settings == null ? new ClientSettings() : settings;
+    }
+
     public static void load(Path file) {
+        set(read(file));
+    }
+
+    public static ClientSettings read(Path file) {
         ClientSettings settings = new ClientSettings();
         if (Files.isRegularFile(file)) {
             try {
@@ -61,7 +69,7 @@ public final class ClientSettings {
                 settings = new ClientSettings();
             }
         }
-        current = settings;
+        return settings;
     }
 
     public void save(Path file) throws IOException {

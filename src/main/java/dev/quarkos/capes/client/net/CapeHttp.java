@@ -23,6 +23,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.TimeUnit;
+import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 
 /** Talks to our service and the public cape APIs. Local-only returns before any request is built. */
@@ -39,6 +40,12 @@ public final class CapeHttp {
     private static final java.util.concurrent.ThreadPoolExecutor EXEC = new java.util.concurrent.ThreadPoolExecutor(
             1, 1, 0L, TimeUnit.MILLISECONDS, new java.util.concurrent.ArrayBlockingQueue<>(64), task -> {
         Thread thread = new Thread(task, "quarkos-capes");
+        thread.setDaemon(true);
+        return thread;
+    }, new java.util.concurrent.ThreadPoolExecutor.AbortPolicy());
+    private static final java.util.concurrent.ThreadPoolExecutor POLL = new java.util.concurrent.ThreadPoolExecutor(
+            1, 1, 0L, TimeUnit.MILLISECONDS, new java.util.concurrent.ArrayBlockingQueue<>(16), task -> {
+        Thread thread = new Thread(task, "quarkos-capes-poll");
         thread.setDaemon(true);
         return thread;
     }, new java.util.concurrent.ThreadPoolExecutor.AbortPolicy());
@@ -87,9 +94,22 @@ public final class CapeHttp {
         catch (java.util.concurrent.RejectedExecutionException busy) { return false; }
     }
 
+    public static boolean poll(Runnable task) {
+        try { POLL.execute(task); return true; }
+        catch (java.util.concurrent.RejectedExecutionException busy) { return false; }
+    }
+
     public static boolean download(Runnable task) {
         try { DOWNLOADS.execute(task); return true; }
         catch (java.util.concurrent.RejectedExecutionException busy) { return false; }
+    }
+
+    public static boolean download(BooleanSupplier stillValid, Runnable task) {
+        if (stillValid != null && !stillValid.getAsBoolean()) return true;
+        return download(() -> {
+            if (stillValid != null && !stillValid.getAsBoolean()) return;
+            task.run();
+        });
     }
 
     /** Called on the bounded service pool, never on the render thread. */
@@ -184,7 +204,7 @@ public final class CapeHttp {
             }
         }
         if (facts.isEmpty()) { REFRESH.finish(); return; }
-        if (!execute(() -> {
+        if (!poll(() -> {
             try { refresh(settings, facts); }
             finally { REFRESH.finish(); }
         })) REFRESH.finish();
@@ -210,41 +230,52 @@ public final class CapeHttp {
     }
 
     public static void open(String id, Consumer<Opened> ok, Consumer<String> fail) {
-        open(id, ok, fail, false);
+        open(id, null, ok, fail, false);
     }
 
     public static void openThumbnail(String id, Consumer<Opened> ok, Consumer<String> fail) {
-        open(id, ok, fail, true);
+        open(id, null, ok, fail, true);
     }
 
-    private static void open(String id, Consumer<Opened> ok, Consumer<String> fail, boolean thumbnail) {
+    public static void openThumbnail(String id, BooleanSupplier stillValid, Consumer<Opened> ok, Consumer<String> fail) {
+        open(id, stillValid, ok, fail, true);
+    }
+
+    private static void open(String id, BooleanSupplier stillValid, Consumer<Opened> ok, Consumer<String> fail, boolean thumbnail) {
         if (ClientSettings.get().localOnly) {
             fail.accept(message("offline")); return;
         }
+        if (stillValid != null && !stillValid.getAsBoolean()) return;
         Runnable request = () -> {
+            if (stillValid != null && !stillValid.getAsBoolean()) return;
             try {
                 Reply meta = send(CapeCalls.Kind.GALLERY_ONE, id, "", "", 12, "", null);
+                if (stillValid != null && !stillValid.getAsBoolean()) return;
                 if (meta == null || meta.status / 100 != 2) {
                     Minecraft.getInstance().execute(() -> fail.accept(message("cape_unavailable")));
                     return;
                 }
                 GalleryPages.Detail detail = GalleryPages.detail(meta.text());
+                if (stillValid != null && !stillValid.getAsBoolean()) return;
                 Reply asset = sendBytes(CapeCalls.Kind.GALLERY_ASSET, id);
+                if (stillValid != null && !stillValid.getAsBoolean()) return;
                 if (asset == null || asset.status / 100 != 2) {
                     Minecraft.getInstance().execute(() -> fail.accept(message("cape_unavailable")));
                     return;
                 }
                 Minecraft.getInstance().execute(() -> ok.accept(new Opened(detail, asset.bytes)));
             } catch (Exception e) {
+                if (stillValid != null && !stillValid.getAsBoolean()) return;
                 Minecraft.getInstance().execute(() -> fail.accept(serviceFailure(e, "cape_unavailable")));
             }
         };
-        if (!(thumbnail ? download(request) : execute(request))) fail.accept(message("busy"));
+        if (!(thumbnail ? download(stillValid, request) : execute(request))) fail.accept(message("busy"));
     }
 
     public static void equip(GalleryPages.Detail detail, byte[] png) {
         OwnerCape.set(owner(detail, png));
         ClientSettings.get().equippedGalleryId = detail.id();
+        LocalFiles.markDirty();
     }
 
     public static OwnerCape owner(GalleryPages.Detail detail, byte[] png) {

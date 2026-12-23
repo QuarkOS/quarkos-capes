@@ -12,6 +12,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 
 /**
@@ -123,17 +124,26 @@ public final class LabyGallery {
 
     /** Memory-only texture read, converted from LabyMod's cloak net into a vanilla cape atlas. */
     public static void image(CatalogClient.Item item, Consumer<byte[]> ok, Consumer<String> fail) {
+        image(item, null, ok, fail);
+    }
+
+    /** Memory-only texture read, skipping network I/O and transcoding if {@code stillValid} turns false. */
+    public static void image(CatalogClient.Item item, BooleanSupplier stillValid, Consumer<byte[]> ok, Consumer<String> fail) {
         if (ClientSettings.get().localOnly) { fail.accept(SiteApi.message("offline")); return; }
+        if (stillValid != null && !stillValid.getAsBoolean()) return;
         String hash = item.id().startsWith("cloak:") ? item.id().substring(6) : "";
         if (!LabySource.hashOk(hash)) { fail.accept(SiteApi.message("missing")); return; }
-        if (!CapeHttp.download(() -> {
+        if (!CapeHttp.download(stillValid, () -> {
+            if (stillValid != null && !stillValid.getAsBoolean()) return;
             byte[] png = null;
             try {
                 LabySource.Hit hit = LabySource.exchange(TEXTURE + hash + ".png", "gallery-texture", CapeHttp::labyExchange);
+                if (stillValid != null && !stillValid.getAsBoolean()) return;
                 if (hit != null && hit.status() / 100 == 2 && hit.body() != null) png = LabySource.present(hit.body());
             } catch (IOException ignored) {
                 png = null;
             }
+            if (stillValid != null && !stillValid.getAsBoolean()) return;
             byte[] shown = png;
             Minecraft.getInstance().execute(() -> {
                 if (ClientSettings.get().localOnly) fail.accept(SiteApi.message("offline"));

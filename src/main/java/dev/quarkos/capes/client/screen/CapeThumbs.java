@@ -25,12 +25,17 @@ final class CapeThumbs {
         };
     }
 
-    record Meta(boolean animateFrames, int frameCount, int frameWidth, int frameHeight, int[] frameDelayMs) {
+    record Meta(boolean animateFrames, int frameCount, int frameWidth, int frameHeight, int[] frameDelayMs,
+                StripFrames.Timeline timeline) {
+        Meta(boolean animateFrames, int frameCount, int frameWidth, int frameHeight, int[] frameDelayMs) {
+            this(animateFrames, frameCount, frameWidth, frameHeight, frameDelayMs, StripFrames.Timeline.of(frameDelayMs));
+        }
+
         static Meta from(OwnerCape cape) {
             if (cape == null) return null;
             int count = Math.max(1, cape.frameCount);
             int[] delays = cape.frameDelayMs == null ? new int[] {100} : cape.frameDelayMs.clone();
-            return new Meta(cape.animateFrames, count, cape.frameWidth, cape.frameHeight, delays);
+            return new Meta(cape.animateFrames, count, cape.frameWidth, cape.frameHeight, delays, cape.timeline());
         }
     }
 
@@ -63,7 +68,7 @@ final class CapeThumbs {
         }
 
         int frame = meta.animateFrames() && frames > 1
-                ? Math.floorMod(StripFrames.index(System.currentTimeMillis(), meta.frameDelayMs()), frames) : 0;
+                ? Math.floorMod(meta.timeline().index(System.currentTimeMillis()), frames) : 0;
         int width = FACE_WIDTH * scale;
         int height = FACE_HEIGHT * scale;
         McBridge.capeThumb(graphics, image.id(), area.centerX() - width / 2, area.centerY() - height / 2,

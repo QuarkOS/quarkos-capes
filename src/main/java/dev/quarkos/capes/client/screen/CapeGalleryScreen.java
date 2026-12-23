@@ -2,6 +2,7 @@ package dev.quarkos.capes.client.screen;
 
 import dev.quarkos.capes.client.McBridge;
 import dev.quarkos.capes.client.local.ClientSettings;
+import dev.quarkos.capes.client.local.LocalFiles;
 import dev.quarkos.capes.client.local.OwnerCape;
 import dev.quarkos.capes.client.net.CapeHttp;
 import dev.quarkos.capes.client.net.GalleryPages;
@@ -11,11 +12,16 @@ import net.minecraft.network.chat.Component;
 
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
+import java.util.Set;
 import java.util.UUID;
+import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 
 import static dev.quarkos.capes.client.screen.ui.CapeTheme.text;
@@ -25,9 +31,18 @@ public final class CapeGalleryScreen extends CapeBrowserScreen<CapeGalleryScreen
     record Row(String sample, GalleryPages.Entry entry) { }
 
     private static final String[] STYLES = {"", "flat", "frames", "wave", "model"};
-    private int style, source;
+    private final Map<String, Component> creatorCache = new HashMap<>();
+    private final Set<String> uuidCreators = new HashSet<>();
+    private int style, source, lastPlayerRosterHash;
     private boolean saving, byName;
     private String copiedTitle;
+    private OwnerCape cachedCape;
+    private byte[] cachedPng;
+    private String cachedEquippedGalleryId;
+    private String cachedCopiedTitle;
+    private List<Row> cachedItems;
+    private String cachedEquippedSample;
+    private Component cachedWearing;
 
     public CapeGalleryScreen(Screen parent) {
         super(parent, text("gallery.title"));
@@ -49,36 +64,126 @@ public final class CapeGalleryScreen extends CapeBrowserScreen<CapeGalleryScreen
         return Component.literal(row.entry().title() == null || row.entry().title().isBlank() ? row.entry().id() : row.entry().title());
     }
 
+    public static boolean isUuid(String text) {
+        if (text == null || text.length() != 36) return false;
+        for (int i = 0; i < 36; i++) {
+            char c = text.charAt(i);
+            if (i == 8 || i == 13 || i == 18 || i == 23) {
+                if (c != '-') return false;
+            } else {
+                boolean hex = (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F');
+                if (!hex) return false;
+            }
+        }
+        return true;
+    }
+
+    @Override
+    public void tick() {
+        super.tick();
+        if (!uuidCreators.isEmpty()) {
+            int hash = playerRosterHash();
+            if (hash != lastPlayerRosterHash) {
+                lastPlayerRosterHash = hash;
+                creatorCache.keySet().removeAll(uuidCreators);
+                uuidCreators.clear();
+            }
+        }
+    }
+
+    private int playerRosterHash() {
+        if (minecraft == null) return 0;
+        int hash = 1;
+        if (minecraft.level != null) {
+            var players = minecraft.level.players();
+            hash = 31 * hash + players.size();
+            for (var player : players) {
+                hash = 31 * hash + player.getUUID().hashCode();
+                hash = 31 * hash + player.getName().getString().hashCode();
+            }
+        }
+        var connection = minecraft.getConnection();
+        if (connection != null) {
+            hash = 31 * hash + connection.getOnlinePlayers().size();
+        }
+        return hash;
+    }
+
     @Override
     protected Component creator(Row row) {
         if (row.sample() != null) return text("ui.bundled");
         String author = row.entry().author();
         if (author == null || author.isBlank()) return text("ui.community_creator");
-        try {
-            String name = McBridge.playerName(UUID.fromString(author.trim()));
-            return name.isBlank() ? Component.literal(author) : Component.literal(name);
-        } catch (IllegalArgumentException ignored) {
-            return Component.literal(author);
+        Component cached = creatorCache.get(author);
+        if (cached != null) return cached;
+        String trimmed = author.trim();
+        Component resolved;
+        if (isUuid(trimmed)) {
+            if (uuidCreators.isEmpty()) {
+                lastPlayerRosterHash = playerRosterHash();
+            }
+            uuidCreators.add(author);
+            String name = McBridge.playerName(UUID.fromString(trimmed));
+            resolved = name.isBlank() ? Component.literal(author) : Component.literal(name);
+        } else {
+            resolved = Component.literal(author);
         }
+        creatorCache.put(author, resolved);
+        return resolved;
     }
 
-    @Override
-    protected boolean equipped(Row row) {
-        return row.sample() != null ? CapeBoard.sampleOn(row.sample()) : row.entry().id().equals(ClientSettings.get().equippedGalleryId);
-    }
-
-    @Override
-    protected Component wearing() {
-        Component capeName = OwnerCape.get().png.length == 0 ? text("site.nothing")
-                : ClientSettings.get().equippedGalleryId == null ? text("ui.local_cape") : text("gallery.copy");
-        if (copiedTitle != null && ClientSettings.get().equippedGalleryId != null) capeName = Component.literal(copiedTitle);
-        for (Row row : items()) {
-            if (equipped(row)) {
+    private void refreshEquippedCache() {
+        OwnerCape cape = OwnerCape.get();
+        String galleryId = ClientSettings.get().equippedGalleryId;
+        List<Row> currentItems = items();
+        if (cachedWearing != null
+                && cape == cachedCape
+                && cape.png == cachedPng
+                && Objects.equals(galleryId, cachedEquippedGalleryId)
+                && Objects.equals(copiedTitle, cachedCopiedTitle)
+                && currentItems == cachedItems) {
+            return;
+        }
+        cachedCape = cape;
+        cachedPng = cape.png;
+        cachedEquippedGalleryId = galleryId;
+        cachedCopiedTitle = copiedTitle;
+        cachedItems = currentItems;
+        cachedEquippedSample = null;
+        if (galleryId == null && cape.png.length != 0) {
+            for (String sampleId : CapeThumbs.SAMPLES) {
+                if (CapeBoard.sampleOn(sampleId)) {
+                    cachedEquippedSample = sampleId;
+                    break;
+                }
+            }
+        }
+        Component capeName = cape.png.length == 0 ? text("site.nothing")
+                : galleryId == null ? text("ui.local_cape") : text("gallery.copy");
+        if (copiedTitle != null && galleryId != null) capeName = Component.literal(copiedTitle);
+        for (Row row : currentItems) {
+            if (equippedCached(row)) {
                 capeName = title(row);
                 break;
             }
         }
-        return Component.translatable("text.quarkos_capes.site.wearing", capeName);
+        cachedWearing = Component.translatable("text.quarkos_capes.site.wearing", capeName);
+    }
+
+    private boolean equippedCached(Row row) {
+        return row.sample() != null ? row.sample().equals(cachedEquippedSample) : row.entry().id().equals(cachedEquippedGalleryId);
+    }
+
+    @Override
+    protected boolean equipped(Row row) {
+        refreshEquippedCache();
+        return equippedCached(row);
+    }
+
+    @Override
+    protected Component wearing() {
+        refreshEquippedCache();
+        return cachedWearing;
     }
 
     @Override
@@ -163,8 +268,14 @@ public final class CapeGalleryScreen extends CapeBrowserScreen<CapeGalleryScreen
 
     @Override
     protected void requestThumbnail(Row row, Consumer<OwnerCape> ready, Consumer<String> error) {
+        requestThumbnail(row, () -> true, ready, error);
+    }
+
+    @Override
+    protected void requestThumbnail(Row row, BooleanSupplier stillValid, Consumer<OwnerCape> ready, Consumer<String> error) {
+        if (!stillValid.getAsBoolean()) return;
         if (row.sample() != null) ready.accept(CapeThumbs.sample(row.sample()));
-        else CapeHttp.openThumbnail(row.entry().id(), opened -> ready.accept(CapeHttp.owner(opened.detail(), opened.png())), error);
+        else CapeHttp.openThumbnail(row.entry().id(), stillValid, opened -> ready.accept(CapeHttp.owner(opened.detail(), opened.png())), error);
     }
 
     private void wear() {
@@ -176,6 +287,7 @@ public final class CapeGalleryScreen extends CapeBrowserScreen<CapeGalleryScreen
         } else {
             OwnerCape.set(draft().copy());
             ClientSettings.get().equippedGalleryId = row.entry().id();
+            LocalFiles.markDirty();
             copiedTitle = title(row).getString();
         }
         save();
@@ -200,5 +312,17 @@ public final class CapeGalleryScreen extends CapeBrowserScreen<CapeGalleryScreen
     private void report() {
         Row row = selected();
         if (row != null && row.entry() != null) CapeBoard.report(row.entry().id(), this::setStatus);
+    }
+
+    @Override
+    public void removed() {
+        creatorCache.clear();
+        uuidCreators.clear();
+        cachedWearing = null;
+        cachedCape = null;
+        cachedPng = null;
+        cachedItems = null;
+        cachedEquippedSample = null;
+        super.removed();
     }
 }

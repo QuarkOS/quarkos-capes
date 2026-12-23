@@ -32,6 +32,7 @@ public final class ForgeCapeScreen extends CapeUiScreen {
     private String note = "";
     private String serviceText;
     private int page, row, rowsPerPage;
+    private boolean discarding;
 
     ForgeCapeScreen(Screen parent, SettingsTab tab) {
         super(text("ui.settings_title"));
@@ -103,11 +104,16 @@ public final class ForgeCapeScreen extends CapeUiScreen {
         Rect footer = new Rect(x, frame.bottom() - CapeTheme.CONTROL, w, CapeTheme.CONTROL);
         Rect buttons = new Rect(footer.right() - footer.width() / 2, footer.y(), footer.width() / 2, footer.height());
         button(text("button.discard"), buttons.cell(0, 2, 4), Face.BUTTON, () -> {
-            CapeBoard.discard();
-            serviceText = null;
-            note = text("status.discarded").getString();
-            init();
-        });
+            if (discarding) return;
+            discarding = true;
+            CapeBoard.discard(applied -> {
+                discarding = false;
+                if (minecraft.screen != this || !applied) return;
+                serviceText = null;
+                note = text("status.discarded").getString();
+                init();
+            });
+        }).active = !discarding;
         button(text("button.save_quit"), buttons.cell(1, 2, 4), Face.PRIMARY, () -> CapeBoard.save(message -> {
             note = message;
             if (minecraft.screen == this && message.equals(text("status.saved").getString())) onClose();

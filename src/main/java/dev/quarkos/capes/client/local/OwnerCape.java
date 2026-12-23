@@ -2,6 +2,7 @@ package dev.quarkos.capes.client.local;
 
 import dev.quarkos.capes.sim.CapeModelJson;
 import dev.quarkos.capes.sim.JsonValues;
+import dev.quarkos.capes.sim.StripFrames;
 
 import java.io.IOException;
 import java.nio.file.Files;
@@ -23,6 +24,10 @@ public final class OwnerCape {
     public int[] frameDelayMs = new int[] {100};
     public String modelJson;
     public byte[] png = new byte[0];
+    private String cachedModelJson;
+    private Object cachedModel;
+    private int[] cachedTimelineDelays;
+    private StripFrames.Timeline cachedTimeline;
 
     public static OwnerCape get() {
         return current;
@@ -96,6 +101,8 @@ public final class OwnerCape {
             cape.frameDelayMs = delays(root.get("frameDelayMs"), cape.frameCount);
             if (root.get("model") instanceof Map<?, ?>) {
                 cape.modelJson = JsonValues.write(root.get("model"));
+                cape.cachedModelJson = cape.modelJson;
+                cape.cachedModel = root.get("model");
             }
             if ("model".equals(cape.style) && cape.modelJson != null) {
                 CapeModelJson.parse(cape.modelJson, cape.frameWidth, cape.frameHeight);
@@ -116,11 +123,38 @@ public final class OwnerCape {
         root.put("frameHeight", frameHeight);
         root.put("frameDelayMs", frameDelayMs);
         if ("model".equals(style) && modelJson != null) {
-            root.put("model", JsonValues.parse(modelJson));
+            root.put("model", parsedModel());
         } else {
             root.put("model", null);
         }
         return root;
+    }
+
+    public StripFrames.Timeline timeline() {
+        int[] delays = frameDelayMs;
+        if (delays == cachedTimelineDelays && cachedTimeline != null) {
+            return cachedTimeline;
+        }
+        StripFrames.Timeline built = StripFrames.Timeline.of(delays);
+        cachedTimelineDelays = delays;
+        cachedTimeline = built;
+        return built;
+    }
+
+    private Object parsedModel() {
+        String raw = modelJson;
+        if (raw == null) {
+            cachedModelJson = null;
+            cachedModel = null;
+            return null;
+        }
+        if (raw.equals(cachedModelJson) && cachedModel != null) {
+            return cachedModel;
+        }
+        Object parsed = JsonValues.parse(raw);
+        cachedModelJson = raw;
+        cachedModel = parsed;
+        return parsed;
     }
 
     private static OwnerCape fromSample(String style, boolean animate, byte[] png, String model) {

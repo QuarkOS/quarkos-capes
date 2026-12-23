@@ -23,6 +23,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 
 import static dev.quarkos.capes.client.screen.ui.CapeTheme.text;
@@ -44,7 +45,8 @@ abstract class CapeBrowserScreen<T> extends CapeUiScreen {
     private CapeGridLayout grid;
     private Rect body, details, statusLine;
     private EditBox search;
-    private int titleWidth, emptyY, page, offset, generation;
+    private int titleWidth, emptyY, page, offset;
+    private volatile int generation;
     private boolean compact, initialized, returnToLastPage, openedOnline;
     private CapeHttp.ServiceIssue displayedIssue;
     private Integer total;
@@ -72,6 +74,11 @@ abstract class CapeBrowserScreen<T> extends CapeUiScreen {
 
     protected void requestThumbnail(T item, Consumer<OwnerCape> ready, Consumer<String> error) {
         requestPreview(item, ready, error);
+    }
+
+    protected void requestThumbnail(T item, BooleanSupplier stillValid, Consumer<OwnerCape> ready, Consumer<String> error) {
+        if (!stillValid.getAsBoolean()) return;
+        requestThumbnail(item, ready, error);
     }
 
     protected boolean localOnly() { return ClientSettings.get().localOnly; }
@@ -346,7 +353,8 @@ abstract class CapeBrowserScreen<T> extends CapeUiScreen {
         String id = key(item);
         if (!requested.add(id)) return;
         int ticket = generation;
-        requestThumbnail(item, cape -> {
+        BooleanSupplier stillValid = () -> ticket == generation && !offline();
+        requestThumbnail(item, stillValid, cape -> {
             if (!current(ticket) || cape.png.length == 0) return;
             var image = CapeTextures.uploadThumbnail(textureKey(id), cape.png);
             if (image != null) art.put(id, new Art(CapeThumbs.Meta.from(cape), image));

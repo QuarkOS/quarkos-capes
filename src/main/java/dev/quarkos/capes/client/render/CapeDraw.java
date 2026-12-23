@@ -219,7 +219,7 @@ public final class CapeDraw {
     }
 
     private static int animationFrame(CapeBook.Choice choice) {
-        return choice.animate() && choice.frames() > 1 ? StripFrames.index(System.currentTimeMillis(), choice.delays()) : 0;
+        return choice.animate() && choice.frames() > 1 ? choice.timeline().index(System.currentTimeMillis()) : 0;
     }
 
     private static List<CapeGeometry.Quad> geometry(PoseStack.Pose pose, UUID id, CapeBook.Choice choice,
