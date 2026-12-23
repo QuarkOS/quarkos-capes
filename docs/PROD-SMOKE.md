@@ -1,6 +1,6 @@
 # Production smoke
 
-Each `dist/` jar was launched with [portablemc](https://github.com/mindstorm38/portablemc) and the real Fabric, Forge, or NeoForge installer. Fabric API was downloaded from Modrinth. Forge and NeoForge have no extra required mod; Cloth Config is inside the jars that need it. The client loads a flat creative world, wears the bundled cloak, and saves a third-person shot.
+Each `dist/` jar was launched with [portablemc](https://github.com/mindstorm38/portablemc) and the real Fabric, Forge, or NeoForge installer (Java 21 for 1.20.1–1.21.11; Java 25 for Fabric 26.3), using target metadata exported from Stonecutter via `./gradlew exportSmokeMatrix`. Fabric API was downloaded from Modrinth. Forge and NeoForge have no extra required mod; Cloth Config is inside the jars that need it. The client loads a flat creative world, wears the bundled cloak, and saves a third-person shot.
 
 | Result | Loader | Minecraft | Installer | Modrinth deps | Screenshot |
 | --- | --- | --- | --- | --- | --- |

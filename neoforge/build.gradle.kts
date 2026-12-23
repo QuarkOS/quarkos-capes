@@ -103,6 +103,11 @@ if (neoNode == null) {
         }
     }
 
+    extra["smoke.javaMajor"] = "21"
+    extra["smoke.installer"] = "neoforge::${node.neoVersion}"
+    extra["smoke.fabricApi"] = "-"
+    extra["smoke.unobfuscated"] = false
+
     val neoForge = extensions.getByType(net.neoforged.moddevgradle.dsl.NeoForgeExtension::class.java)
     neoForge.version = node.neoVersion
     // ModDevGradle recompiles Minecraft with the access transformer applied. Widening

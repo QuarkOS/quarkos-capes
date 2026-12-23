@@ -17,6 +17,11 @@ val unobfuscated = loomx.isUnobfuscated
 val requiredJava = if (sc.current.parsed >= "26.1") JavaVersion.VERSION_25 else JavaVersion.VERSION_21
 val accessWidener = if (unobfuscated) "accesswidener/26.3/quarkos_capes.accesswidener" else "quarkos_capes.accesswidener"
 
+extra["smoke.javaMajor"] = requiredJava.majorVersion
+extra["smoke.installer"] = "fabric:${sc.current.version}:${property("deps.fabric_loader")}"
+extra["smoke.fabricApi"] = sc.properties.get<String>("deps.fabric_api")
+extra["smoke.unobfuscated"] = unobfuscated
+
 fun quarkosUrl(name: String): String {
     val value = providers.gradleProperty("quarkos.$name").orNull?.trim().orEmpty()
     if (value.isEmpty()) {

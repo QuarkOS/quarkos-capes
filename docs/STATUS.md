@@ -1,6 +1,6 @@
 # Status
 
-One tree. The 15-target Fabric, Forge, and NeoForge line (including Fabric 26.3) and the Sol `release/v1.0.0` line at `2d3214d` are merged. `1.0.0` is the release being published to Modrinth and CurseForge.
+One tree. The 15-target Fabric, Forge, and NeoForge line (including Fabric 26.3 on Java 25) and the Sol `release/v1.0.0` line at `2d3214d` are merged. `1.0.0` is the release being published to Modrinth and CurseForge.
 
 Where the cape ports overlapped, one implementation stayed:
 
@@ -10,11 +10,11 @@ Where the cape ports overlapped, one implementation stayed:
 
 ## Unit tests
 
-`test` on every target, `-PallowLocalService=true -Prelease=true`. 85 tests each, 0 failures, 0 skips. 1,190 executions. The four new tests are `ReleaseServicePolicyTest` (the service-URL guard, including the local-host override) and `PlayerCopyTest` (player-facing strings).
+`test` on every target (wired via `buildAll`), `-PallowLocalService=true -Prelease=true`. 85 tests each, 0 failures, 0 skips across all 15 targets (1,275 executions; Fabric 26.3 runs on Java 25). The four new tests are `ReleaseServicePolicyTest` (the service-URL guard, including the local-host override) and `PlayerCopyTest` (player-facing strings).
 
 | Target | Tests | Result |
 | --- | --- | --- |
-| Fabric 1.20.1, 1.21.1, 1.21.4, 1.21.8, 1.21.11 | 85 | pass |
+| Fabric 1.20.1, 1.21.1, 1.21.4, 1.21.8, 1.21.11, 26.3 (Java 25) | 85 | pass |
 | Forge 1.20.1, 1.21.1, 1.21.4, 1.21.8, 1.21.11 | 85 | pass |
 | NeoForge 1.21.1, 1.21.4, 1.21.8, 1.21.11 | 85 | pass |
 
@@ -56,7 +56,7 @@ Publish, gallery search, browse, wear, unwear, the remote player, and the offlin
 
 ## Production smoke
 
-`scripts/prod-smoke.sh` ran on 2026-12-23 (20:48–21:03 CET) against all 15 `dist/` jars using portablemc and the real installers, headless under Xvfb on Linux. Each client loads a flat world, wears the bundled cloak, logs `quarkos_capes prod smoke ok`, and writes a third-person shot. 15 pass, 0 fail. Every screenshot was visually checked: the bundled cloak renders on the player's back with no missing or pink-black textures. Table and shots: `docs/PROD-SMOKE.md`, `docs/prod-smoke/`.
+`scripts/prod-smoke.sh` (reading the 15-target matrix exported by `./gradlew exportSmokeMatrix`, using Java 21 for 1.20.1–1.21.11 and Java 25 for unobfuscated Fabric 26.3) ran on 2026-12-23 (20:48–21:03 CET) against all 15 `dist/` jars using portablemc and the real installers, headless under Xvfb on Linux. Each client loads a flat world, wears the bundled cloak, logs `quarkos_capes prod smoke ok`, and writes a third-person shot. 15 pass, 0 fail. Every screenshot was visually checked: the bundled cloak renders on the player's back with no missing or pink-black textures. Table and shots: `docs/PROD-SMOKE.md`, `docs/prod-smoke/`.
 
 Fabric 26.3 hung on plain Xvfb with renderer errors (`"Couldn't find matching GLX visual"` / `"Installed Vulkan doesn't implement the VK_KHR_surface extension"`), though the mod itself loaded (`quarkos_capes 1.0.0+26.3`). Rerunning with Mesa's software Vulkan driver (`lavapipe`, `llvmpipe`) passed with the cape rendered.
 
