@@ -33,6 +33,13 @@ import net.minecraft.client.resources.PlayerSkin;
 
 @Mixin(CapeLayer.class)
 public class CapeLayerMixin {
+    //? if >=1.21.2 {
+    @org.spongepowered.asm.mixin.Shadow
+    private boolean hasLayer(net.minecraft.world.item.ItemStack stack, net.minecraft.client.resources.model.EquipmentClientInfo.LayerType type) {
+        throw new AssertionError();
+    }
+    //?}
+
     //? if <1.21.2 {
     /*@Inject(method = "render", at = @At("HEAD"), cancellable = true)
     private void quarkosCapes(PoseStack pose, MultiBufferSource buffers, int light, AbstractClientPlayer player, float limbSwing, float limbSwingAmount, float partial, float age, float yaw, float pitch, CallbackInfo ci) {
@@ -122,8 +129,8 @@ public class CapeLayerMixin {
                 client.options.getCameraType().isFirstPerson(), CapeRenderPass.shadow())) {
             ci.cancel(); return;
         }
-        if (state.isInvisible || state.isSpectator
-                || state.chestEquipment.is(net.minecraft.world.item.Items.ELYTRA)
+        if (state.isInvisible || state.isSpectator || state.hasPose(net.minecraft.world.entity.Pose.SLEEPING)
+                || hasLayer(state.chestEquipment, net.minecraft.client.resources.model.EquipmentClientInfo.LayerType.WINGS)
                 || !(local ? client.options.isModelPartEnabled(PlayerModelPart.CAPE) : state.showCape)) {
             if (local) CapeLayerWatch.hidden();
             ci.cancel(); return;
@@ -152,8 +159,10 @@ public class CapeLayerMixin {
         }
         int bright = preview ? 15728880 : light;
         pose.pushPose();
+        if (hasLayer(state.chestEquipment, net.minecraft.client.resources.model.EquipmentClientInfo.LayerType.HUMANOID)) {
+            pose.translate(0.0F, -0.053125F, 0.06875F);
+        }
         ((CapeLayer) (Object) this).getParentModel().body.translateAndRotate(pose);
-        pose.translate(0.0F, 0.0F, state.chestEquipment.isEmpty() ? 0.0F : 0.0625F);
         var consumer = buffers.getBuffer(McBridge.cutout(choice.texture(), choice.kind()));
         CapeDraw.emit(pose, consumer, bright, id, choice, preview, McBridge.playerPartialTick(),
                 state.capeLean, state.capeFlap, state.capeLean2, state.isFallFlying);
@@ -161,11 +170,6 @@ public class CapeLayerMixin {
         ci.cancel();
     }
     *///?} else {
-    @org.spongepowered.asm.mixin.Shadow
-    private boolean hasLayer(net.minecraft.world.item.ItemStack stack, net.minecraft.client.resources.model.EquipmentClientInfo.LayerType type) {
-        throw new AssertionError();
-    }
-
     //? if >=26.1 {
     /*@Inject(method = "submit(Lcom/mojang/blaze3d/vertex/PoseStack;Lnet/minecraft/client/renderer/SubmitNodeCollector;ILnet/minecraft/client/renderer/entity/state/AvatarRenderState;FF)V", at = @At("HEAD"), cancellable = true)
     *///?} else {
