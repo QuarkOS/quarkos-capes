@@ -1,6 +1,8 @@
 package dev.quarkos.capes.client.screen;
 
 import dev.quarkos.capes.client.local.OwnerCape;
+import dev.quarkos.capes.client.render.CapeTextures;
+import dev.quarkos.capes.client.screen.ui.CapeGridLayout;
 import org.junit.jupiter.api.Test;
 
 import java.lang.reflect.Field;
@@ -21,16 +23,37 @@ class ScreenLifecycleTest {
         assertEquals(cape.frameHeight, meta.frameHeight());
         assertArrayEquals(cape.frameDelayMs, meta.frameDelayMs());
 
-        // Neither CapeThumbs.Meta nor CapeBrowserScreen.Art retains OwnerCape or byte[].
+        // Neither CapeThumbs.Meta nor CapeBrowserScreen.Art retains CapeTextures.Image, OwnerCape, or byte[].
         for (RecordComponent component : CapeThumbs.Meta.class.getRecordComponents()) {
             assertNotEquals(byte[].class, component.getType());
             assertNotEquals(OwnerCape.class, component.getType());
+            assertNotEquals(CapeTextures.Image.class, component.getType());
         }
         Class<?> artClass = Class.forName("dev.quarkos.capes.client.screen.CapeBrowserScreen$Art");
         for (RecordComponent component : artClass.getRecordComponents()) {
             assertNotEquals(byte[].class, component.getType());
             assertNotEquals(OwnerCape.class, component.getType());
+            assertNotEquals(CapeTextures.Image.class, component.getType());
         }
+    }
+
+    @Test
+    void capeThumbsMetaReuseSupportsAnimationOverride() {
+        OwnerCape slide = OwnerCape.sampleSlide();
+        CapeThumbs.Meta meta = CapeThumbs.Meta.from(slide);
+        assertNotNull(meta);
+        assertTrue(meta.frameCount() > 1);
+
+        long secondFrameTime = meta.frameDelayMs()[0] + 1L;
+        assertNotEquals(0, CapeThumbs.frameIndex(meta, meta.frameCount(), true, secondFrameTime));
+        assertEquals(0, CapeThumbs.frameIndex(meta, meta.frameCount(), false, secondFrameTime));
+
+        CapeThumbs.Meta pausedMeta = new CapeThumbs.Meta(false, meta.frameCount(), meta.frameWidth(), meta.frameHeight(), meta.frameDelayMs());
+        assertEquals(0, CapeThumbs.frameIndex(pausedMeta, pausedMeta.frameCount(), false, secondFrameTime));
+        assertNotEquals(0, CapeThumbs.frameIndex(pausedMeta, pausedMeta.frameCount(), true, secondFrameTime));
+
+        // 5-arg draw overload accepts cached Meta + explicit animate flag and safely no-ops on null image.
+        CapeThumbs.draw(null, new CapeGridLayout.Rect(0, 0, 20, 32), null, pausedMeta, true);
     }
 
     @Test

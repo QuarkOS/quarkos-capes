@@ -43,11 +43,21 @@ final class CapeThumbs {
                 && (long) imageHeight * meta.frameWidth() == (long) imageWidth * meta.frameHeight() * frames;
     }
 
+    static int frameIndex(Meta meta, int frames, boolean animate, long nowMs) {
+        if (meta == null || !animate || frames <= 1) return 0;
+        return Math.floorMod(StripFrames.index(nowMs, meta.frameDelayMs()), frames);
+    }
+
     static void draw(GuiGraphics graphics, Rect area, CapeTextures.Image image, OwnerCape cape) {
         draw(graphics, area, image, Meta.from(cape));
     }
 
     static void draw(GuiGraphics graphics, Rect area, CapeTextures.Image image, Meta meta) {
+        if (meta == null) return;
+        draw(graphics, area, image, meta, meta.animateFrames());
+    }
+
+    static void draw(GuiGraphics graphics, Rect area, CapeTextures.Image image, Meta meta, boolean animate) {
         if (image == null || meta == null) return;
         int scale = Math.min(area.width() / FACE_WIDTH, area.height() / FACE_HEIGHT);
         if (scale < 1) return;
@@ -62,8 +72,7 @@ final class CapeThumbs {
             frames = 1;
         }
 
-        int frame = meta.animateFrames() && frames > 1
-                ? Math.floorMod(StripFrames.index(System.currentTimeMillis(), meta.frameDelayMs()), frames) : 0;
+        int frame = frameIndex(meta, frames, animate, System.currentTimeMillis());
         int width = FACE_WIDTH * scale;
         int height = FACE_HEIGHT * scale;
         McBridge.capeThumb(graphics, image.id(), area.centerX() - width / 2, area.centerY() - height / 2,
