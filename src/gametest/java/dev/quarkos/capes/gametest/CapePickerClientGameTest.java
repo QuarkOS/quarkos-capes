@@ -1,6 +1,7 @@
 package dev.quarkos.capes.gametest;
 
 import dev.quarkos.capes.client.McBridge;
+import dev.quarkos.capes.client.WorldRules;
 import dev.quarkos.capes.client.net.CapeHttp;
 import dev.quarkos.capes.client.render.CapeBook;
 import dev.quarkos.capes.client.screen.CapeActions;
@@ -41,10 +42,9 @@ public class CapePickerClientGameTest implements FabricClientGameTest {
                 })
                 .create()) {
             world.getClientWorld().waitForChunksRender();
-            world.getServer().runCommand("gamerule send_command_feedback false");
-            world.getServer().runCommand("gamerule log_admin_commands false");
-            world.getServer().runCommand("gamerule advance_time false");
-            world.getServer().runCommand("time set day");
+            for (String command : WorldRules.prepareWorldCommands()) {
+                world.getServer().runCommand(command);
+            }
             context.runOnClient(McBridge::clearChat);
             context.waitTicks(20);
             int before = context.computeOnClient(client -> CapeBook.draws);
