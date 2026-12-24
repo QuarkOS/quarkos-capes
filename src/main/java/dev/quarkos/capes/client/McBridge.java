@@ -387,16 +387,9 @@ public final class McBridge {
         if (client.player == null) {
             return;
         }
-        //? if <1.21.2 {
-        /*client.player.connection.sendCommand("gamerule doDaylightCycle false");
-        client.player.connection.sendCommand("gamerule sendCommandFeedback false");
-        client.player.connection.sendCommand("gamerule logAdminCommands false");
-        *///?} else {
-        client.player.connection.sendCommand("gamerule advance_time false");
-        client.player.connection.sendCommand("gamerule send_command_feedback false");
-        client.player.connection.sendCommand("gamerule log_admin_commands false");
-        //?}
-        client.player.connection.sendCommand("time set day");
+        for (String command : WorldRules.prepareWorldCommands()) {
+            client.player.connection.sendCommand(command);
+        }
     }
 
     public static void blit(GuiGraphics graphics, Identifier texture, int x, int y, int width, int height, int textureWidth, int textureHeight) {

@@ -2,6 +2,7 @@
 package dev.quarkos.capes.client.harness;
 
 import dev.quarkos.capes.client.McBridge;
+import dev.quarkos.capes.client.WorldRules;
 import dev.quarkos.capes.client.local.ClientSettings;
 import dev.quarkos.capes.client.local.Samples;
 import dev.quarkos.capes.client.net.CapeHttp;
@@ -176,10 +177,9 @@ public final class ShareHarness {
         if (ticks == 1) {
             command(client, "gamemode creative @s");
             command(client, "tp @s 0 200 0 180 12");
-            command(client, "gamerule send_command_feedback false");
-            command(client, "gamerule log_admin_commands false");
-            command(client, "gamerule advance_time false");
-            command(client, "time set day");
+            for (String command : WorldRules.prepareWorldCommands()) {
+                command(client, command);
+            }
             CapeActions.bands();
             CapeActions.style("flat", false);
         }
@@ -235,7 +235,7 @@ public final class ShareHarness {
         if (ticks == 1) {
             command(client, "gamemode creative @s");
             command(client, "tp @s 16 200 0 180 12");
-            command(client, "gamerule send_command_feedback false");
+            command(client, WorldRules.disableCommandFeedback());
             gallery = new CapeGalleryScreen(null);
             gallery.search("band");
             McBridge.setScreen(client, gallery);

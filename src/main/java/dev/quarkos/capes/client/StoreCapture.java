@@ -260,7 +260,7 @@ public final class StoreCapture {
             McBridge.thirdPerson(client.options);
             McBridge.setScreen(client, null);
             client.player.getAbilities().flying = false;
-            client.player.connection.sendCommand("gamerule spawn_mobs false");
+            client.player.connection.sendCommand(WorldRules.disableMobSpawning());
             client.player.connection.sendCommand("kill @e[type=!player]");
             client.player.connection.sendCommand("item replace entity @s armor.chest with minecraft:elytra");
         }
@@ -357,7 +357,7 @@ public final class StoreCapture {
             }
             ground = client.player.getY();
             mark("ground " + ground);
-            client.player.connection.sendCommand("gamerule spawn_mobs false");
+            client.player.connection.sendCommand(WorldRules.disableMobSpawning());
             client.player.connection.sendCommand("kill @e[type=!player]");
             if ("a".equals(ROLE)) {
                 try {
