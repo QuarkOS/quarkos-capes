@@ -88,6 +88,32 @@ class TextureLifecycleTest {
     }
 
     @Test
+    void touchingUiCardKeysKeepsThemAheadOfOlderRemoteCapesDuringEviction() {
+        TexturePixelLru<String> cache = new TexturePixelLru<>(10_000L);
+        cache.put("gallery/card/1", "card-1", 1_000L);
+        cache.put("wardrobe/current", "wardrobe-cur", 1_000L);
+        cache.put("remote/old1", "old-1", 4_000L);
+        cache.put("remote/old2", "old-2", 4_000L);
+        assertEquals(10_000L, cache.totalPixels());
+
+        // Live card draws touch UI card keys via get(), refreshing their LRU recency ahead of older remote capes.
+        assertEquals("card-1", cache.get("gallery/card/1"));
+        assertEquals("wardrobe-cur", cache.get("wardrobe/current"));
+
+        // Incoming HD remote cape triggers eviction: older remote capes must be evicted before touched UI cards.
+        List<String> evicted = cache.evictToFit("remote/hd", 5_000L);
+        cache.put("remote/hd", "hd", 5_000L);
+
+        assertEquals(List.of("old-1", "old-2"), evicted);
+        assertEquals("card-1", cache.get("gallery/card/1"));
+        assertEquals("wardrobe-cur", cache.get("wardrobe/current"));
+        assertEquals("hd", cache.get("remote/hd"));
+        assertNull(cache.get("remote/old1"));
+        assertNull(cache.get("remote/old2"));
+        assertEquals(7_000L, cache.totalPixels());
+    }
+
+    @Test
     void replacingKeyAccountsForExistingPixelsWithoutSelfEviction() {
         TexturePixelLru<String> cache = new TexturePixelLru<>(10_000L);
         cache.put("remote/x", "old-x", 6_000L);

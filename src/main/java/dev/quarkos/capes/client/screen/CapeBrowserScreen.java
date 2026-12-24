@@ -39,7 +39,7 @@ abstract class CapeBrowserScreen<T> extends CapeUiScreen {
     private final ArrayDeque<PageStart> history = new ArrayDeque<>();
     private final Map<String, Art> art = new HashMap<>();
     private final Set<String> requested = new HashSet<>();
-    private record Art(CapeThumbs.Meta meta, CapeTextures.Image image) { }
+    private record Art(CapeThumbs.Meta meta) { }
 
     private CapeGridLayout grid;
     private Rect body, details, statusLine;
@@ -86,7 +86,10 @@ abstract class CapeBrowserScreen<T> extends CapeUiScreen {
     public final String status() { return status; }
     public final boolean isLoading() { return loading; }
     public final boolean previewReady() { return draft != null; }
-    public final boolean thumbnailReady(T item) { return art.containsKey(key(item)); }
+    public final boolean thumbnailReady(T item) {
+        String id = key(item);
+        return art.containsKey(id) && CapeTextures.get(textureKey(id)) != null;
+    }
     public final String unavailableUrl() { return displayedIssue == null ? "" : displayedIssue.url(); }
     public final Component emptyHeading() {
         return text(displayedIssue != null ? "site.unreachable"
@@ -217,8 +220,16 @@ abstract class CapeBrowserScreen<T> extends CapeUiScreen {
             String id = key(item);
             addRenderableWidget(CapeTheme.card(title(item), creator(item), grid.card(i - start),
                     (graphics, area) -> {
-                        Art image = art.get(id);
-                        if (image != null) CapeThumbs.draw(graphics, area, image.image(), image.meta());
+                        Art entry = art.get(id);
+                        if (entry == null) return;
+                        CapeTextures.Image image = CapeTextures.get(textureKey(id));
+                        if (image != null) {
+                            CapeThumbs.draw(graphics, area, image, entry.meta());
+                        } else {
+                            art.remove(id);
+                            requested.remove(id);
+                            loadThumbnail(item);
+                        }
                     }, () -> selection.selected(id), () -> equipped(item), () -> select(item)));
             loadThumbnail(item);
         }
@@ -349,7 +360,7 @@ abstract class CapeBrowserScreen<T> extends CapeUiScreen {
         requestThumbnail(item, cape -> {
             if (!current(ticket) || cape.png.length == 0) return;
             var image = CapeTextures.uploadThumbnail(textureKey(id), cape.png);
-            if (image != null) art.put(id, new Art(CapeThumbs.Meta.from(cape), image));
+            if (image != null) art.put(id, new Art(CapeThumbs.Meta.from(cape)));
         }, ignored -> { });
     }
 

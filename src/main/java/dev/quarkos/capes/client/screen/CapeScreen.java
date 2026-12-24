@@ -112,12 +112,24 @@ public final class CapeScreen extends CapeUiScreen {
             String id = ids.get(i);
             boolean local = CURRENT.equals(id);
             OwnerCape art = local ? cape : CapeThumbs.sample(id);
+            CapeThumbs.Meta meta = CapeThumbs.Meta.from(art);
             String key = local ? CURRENT_TEXTURE : "sample/" + id;
-            var image = CapeTextures.get(key);
-            if (image == null) image = CapeTextures.upload(key, art.png, false, false);
-            var texture = image;
+            boolean[] uploadFailed = {false};
+            if (CapeTextures.get(key) == null) {
+                uploadFailed[0] = CapeTextures.uploadThumbnail(key, art.png) == null;
+            }
             Button card = addRenderableWidget(CapeTheme.card(capeName(id), null, grid.card(i - start),
-                    (graphics, area) -> CapeThumbs.draw(graphics, area, texture, selection.equipped(id) ? OwnerCape.get() : art),
+                    (graphics, area) -> {
+                        CapeTextures.Image image = CapeTextures.get(key);
+                        if (image == null && !uploadFailed[0]) {
+                            image = CapeTextures.uploadThumbnail(key, art.png);
+                            if (image == null) uploadFailed[0] = true;
+                        }
+                        if (image != null) {
+                            boolean animate = selection.equipped(id) ? OwnerCape.get().animateFrames : meta != null && meta.animateFrames();
+                            CapeThumbs.draw(graphics, area, image, meta, animate);
+                        }
+                    },
                     () -> false, () -> selection.equipped(id), () -> equip(id)));
             cards.put(id, card);
         }
